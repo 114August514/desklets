@@ -1,0 +1,15 @@
+# Editor & OS artifacts
+.DS_Store
+*.swp
+*~
+*.bak
+
+# Local overrides
+*.local
+.env
+
+# Never commit secrets or keystores
+*.gpg
+*.asc
+.password-store/
+.gnupg/

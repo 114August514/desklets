@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# pass-otp-menu: Dedicated 2FA (TOTP) authenticator menu powered by pass-otp
+
+set -euo pipefail
+
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/../.." && pwd)"
+COMMON_SH=""
+
+if [[ -r "$REPO_ROOT/lib/common.sh" ]]; then
+    COMMON_SH="$REPO_ROOT/lib/common.sh"
+else
+    LIB_FALLBACK="${DESKLETS_LIB_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/desklets/lib}/common.sh"
+    if [[ -r "$LIB_FALLBACK" ]]; then
+        COMMON_SH="$LIB_FALLBACK"
+    fi
+fi
+
+if [[ -z "$COMMON_SH" ]]; then
+    printf 'Pass 2FA: Could not locate lib/common.sh\n' >&2
+    exit 1
+fi
+
+# shellcheck source=../../lib/common.sh
+source "$COMMON_SH"
+
+TITLE="Pass 2FA"
+STORE_DIR="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+OTP_SUBDIR="${DESKLETS_OTP_SUBDIR:-2fa}"
+OTP_SUBDIR="${OTP_SUBDIR#/}"
+OTP_SUBDIR="${OTP_SUBDIR%/}"
+OTP_DIR="$STORE_DIR${OTP_SUBDIR:+/$OTP_SUBDIR}"
+MIN_TTL="${DESKLETS_OTP_MIN_TTL:-5}"
+
+# Validate runtime dependencies (pass-otp is a pass extension, not a standalone binary)
+desklets_require "$TITLE" pass
+desklets_detect_launcher "$TITLE" >/dev/null
+desklets_clipboard_tool "$TITLE" >/dev/null
+if ! pass otp --help >/dev/null 2>&1; then
+    desklets_die "$TITLE" "pass-otp extension is not installed"
+fi
+
+ICON_CLOCK="$(desklets_icon "󰥔" "")"
+ICON_ADD="$(desklets_icon "󱪠" "+")"
+ICON_DEL="$(desklets_icon "" "-")"
+
+PROMPT_CLOCK="$(desklets_icon "󰥔  " "2FA ❯ ")"
+PROMPT_ADD="$(desklets_icon "󱪠  " "New 2FA ❯ ")"
+PROMPT_DEL="$(desklets_icon "  " "Delete 2FA ❯ ")"
+
+# 1. Pure-filename listing (read-only; do not mutate store dir when listing)
+entries=()
+if [[ -d "$OTP_DIR" ]]; then
+    while IFS= read -r -d '' file; do
+        rel="${file#"$OTP_DIR"/}"
+        rel="${rel%.gpg}"
+        entries+=("$(desklets_fmt_item "$ICON_CLOCK" "$rel")")
+    done < <(find "$OTP_DIR" -type f -name '*.gpg' -print0 | LC_ALL=C sort -z)
+fi
+
+NEW_ACTION="$(desklets_fmt_item "$ICON_ADD" "Setup new 2FA")"
+DEL_ACTION="$(desklets_fmt_item "$ICON_DEL" "Delete 2FA")"
+
+menu_items=("$NEW_ACTION")
+if (( ${#entries[@]} > 0 )); then
+    menu_items+=("$DEL_ACTION" "${entries[@]}")
+fi
+
+# 2. Main 2FA selection popup
+chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "$PROMPT_CLOCK" "Search 2FA accounts..." "$TITLE")"
+[[ -z "$chosen" ]] && exit 0
+
+full_entry_path() {
+    local name="$1"
+    if [[ -n "$OTP_SUBDIR" ]]; then
+        printf '%s/%s' "$OTP_SUBDIR" "$name"
+    else
+        printf '%s' "$name"
+    fi
+}
+
+copy_otp_code() {
+    local name="$1"
+    local full_target
+    local now sec_elapsed sec_remaining code
+
+    full_target="$(full_entry_path "$name")"
+    now="$(date +%s)"
+    sec_elapsed=$((now % 30))
+    sec_remaining=$((30 - sec_elapsed))
+
+    if [[ "$MIN_TTL" =~ ^[0-9]+$ ]] && (( MIN_TTL > 0 && sec_remaining < MIN_TTL )); then
+        sleep "$((sec_remaining + 1))"
+        now="$(date +%s)"
+        sec_remaining=$((30 - (now % 30)))
+    fi
+
+    if code="$(pass otp "$full_target" 2>/dev/null)" && [[ -n "$code" ]]; then
+        desklets_copy "$code" "$DESKLETS_CLIP_TTL" "$TITLE"
+        desklets_notify "$TITLE" "Copied code: $code (${sec_remaining}s left)" "security-high"
+    else
+        desklets_notify "$TITLE" "Failed to generate OTP code for: $name" "dialog-error"
+        exit 1
+    fi
+}
+
+# --- Action: Setup New 2FA ---
+if [[ "$chosen" == "$NEW_ACTION" ]]; then
+    target="$(printf '' | desklets_menu "$PROMPT_ADD" "Account name (e.g. github, google)" "$TITLE")"
+    [[ -z "$target" ]] && exit 0
+    if [[ -n "$OTP_SUBDIR" ]]; then
+        target="${target#"$OTP_SUBDIR/"}"
+    fi
+    [[ -z "$target" ]] && exit 0
+
+    full_target="$(full_entry_path "$target")"
+
+    if [[ -e "$STORE_DIR/$full_target.gpg" ]]; then
+        confirm="$(printf 'Cancel\nOverwrite: %s\n' "$target" | desklets_menu "Confirm? " "Entry already exists" "$TITLE")"
+        [[ "$confirm" == "Overwrite: "* ]] || exit 0
+    fi
+
+    secret="$(printf '' | desklets_menu "Secret ❯ " "Paste otpauth:// URI or Base32 secret" "$TITLE")"
+    [[ -z "$secret" ]] && exit 0
+
+    # Trim leading/trailing whitespace
+    secret="${secret#"${secret%%[![:space:]]*}"}"
+    secret="${secret%"${secret##*[![:space:]]}"}"
+    [[ -z "$secret" ]] && exit 0
+
+    insert_ok=0
+    if [[ "$secret" == otpauth://* ]]; then
+        if pass otp insert -f "$full_target" <<< "$secret" >/dev/null 2>&1; then
+            insert_ok=1
+        fi
+    else
+        # Strip internal spaces from Base32 secret and pass issuer (-i) required by pass-otp -s
+        secret="${secret//[[:space:]]/}"
+        if pass otp insert -f -s -i "$target" "$full_target" <<< "$secret" >/dev/null 2>&1; then
+            insert_ok=1
+        fi
+    fi
+
+    if (( insert_ok == 1 )); then
+        desklets_notify "$TITLE" "Configured 2FA for: $target" "security-high"
+        copy_otp_code "$target"
+    else
+        desklets_notify "$TITLE" "Failed to configure 2FA" "dialog-error"
+        exit 1
+    fi
+    exit 0
+fi
+
+# --- Action: Delete 2FA ---
+if [[ "$chosen" == "$DEL_ACTION" ]]; then
+    del_target="$(printf '%s\n' "${entries[@]}" | desklets_menu "$PROMPT_DEL" "Select 2FA entry to DELETE..." "$TITLE")"
+    [[ -z "$del_target" ]] && exit 0
+
+    target_item="$(desklets_strip_item "$ICON_CLOCK" "$del_target")"
+    confirm="$(printf 'Cancel\nDelete permanently: %s\n' "$target_item" | desklets_menu "Confirm? " "Are you sure?" "$TITLE")"
+
+    if [[ "$confirm" == "Delete permanently: "* ]]; then
+        full_target="$(full_entry_path "$target_item")"
+        if pass rm -f "$full_target" >/dev/null 2>&1; then
+            desklets_notify "$TITLE" "Deleted 2FA: $target_item" "security-low"
+        else
+            desklets_notify "$TITLE" "Failed to delete: $target_item" "dialog-error"
+            exit 1
+        fi
+    fi
+    exit 0
+fi
+
+# --- Action: Direct 2FA Code Copy ---
+item="$(desklets_strip_item "$ICON_CLOCK" "$chosen")"
+copy_otp_code "$item"

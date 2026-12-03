@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# pass-menu: Ultra-fast launcher menu for pass (password-store)
+
+set -euo pipefail
+
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/../.." && pwd)"
+COMMON_SH=""
+
+if [[ -r "$REPO_ROOT/lib/common.sh" ]]; then
+    COMMON_SH="$REPO_ROOT/lib/common.sh"
+else
+    LIB_FALLBACK="${DESKLETS_LIB_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/desklets/lib}/common.sh"
+    if [[ -r "$LIB_FALLBACK" ]]; then
+        COMMON_SH="$LIB_FALLBACK"
+    fi
+fi
+
+if [[ -z "$COMMON_SH" ]]; then
+    printf 'Pass: Could not locate lib/common.sh\n' >&2
+    exit 1
+fi
+
+# shellcheck source=../../lib/common.sh
+source "$COMMON_SH"
+
+TITLE="Pass"
+PREFIX="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+DEFAULT_LEN="${DESKLETS_PASS_LENGTH:-20}"
+EXCLUDE_PREFIX="${DESKLETS_PASS_EXCLUDE_PREFIX:-2fa/}"
+
+# Validate runtime dependencies (pass -c uses wl-copy on Wayland or xclip on X11)
+desklets_require "$TITLE" pass
+desklets_detect_launcher "$TITLE" >/dev/null
+if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+    desklets_require "$TITLE" wl-copy
+else
+    desklets_require "$TITLE" xclip
+fi
+
+ICON_KEY="$(desklets_icon "󰌆" "")"
+ICON_ADD="$(desklets_icon "󱪠" "+")"
+ICON_DEL="$(desklets_icon "" "-")"
+
+PROMPT_KEY="$(desklets_icon "󰌆  " "Pass ❯ ")"
+PROMPT_ADD="$(desklets_icon "󱪠  " "New ❯ ")"
+PROMPT_DEL="$(desklets_icon "  " "Delete ❯ ")"
+
+# 1. Pure-filename listing (zero GPG decryption on menu open)
+passwords=()
+if [[ -d "$PREFIX" ]]; then
+    while IFS= read -r -d '' file; do
+        rel="${file#"$PREFIX"/}"
+        rel="${rel%.gpg}"
+        if [[ -n "$EXCLUDE_PREFIX" && "$rel" == "$EXCLUDE_PREFIX"* ]]; then
+            continue
+        fi
+        passwords+=("$(desklets_fmt_item "$ICON_KEY" "$rel")")
+    done < <(find "$PREFIX" -type f -name '*.gpg' -print0 | LC_ALL=C sort -z)
+fi
+
+NEW_ACTION="$(desklets_fmt_item "$ICON_ADD" "New password")"
+DEL_ACTION="$(desklets_fmt_item "$ICON_DEL" "Delete password")"
+
+menu_items=("$NEW_ACTION")
+if (( ${#passwords[@]} > 0 )); then
+    menu_items+=("$DEL_ACTION" "${passwords[@]}")
+fi
+
+# 2. Main search prompt
+chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "$PROMPT_KEY" "Search passwords..." "$TITLE")"
+[[ -z "$chosen" ]] && exit 0
+
+# --- Handle New Password Entry ---
+if [[ "$chosen" == "$NEW_ACTION" ]]; then
+    input="$(printf '' | desklets_menu "$PROMPT_ADD" "Name [length, default: ${DEFAULT_LEN}]" "$TITLE")"
+    [[ -z "$input" ]] && exit 0
+
+    target=""
+    len=""
+    read -r target len <<< "$input"
+    len="${len:-$DEFAULT_LEN}"
+
+    if [[ -z "$target" || ! "$len" =~ ^[1-9][0-9]*$ ]]; then
+        desklets_notify "$TITLE" "Failed: Invalid name or length ($len)" "dialog-error"
+        exit 1
+    fi
+
+    gen_flags=(-c)
+    if [[ -e "$PREFIX/$target.gpg" ]]; then
+        confirm="$(printf 'Cancel\nOverwrite: %s\n' "$target" | desklets_menu "Confirm? " "Entry already exists" "$TITLE")"
+        [[ "$confirm" == "Overwrite: "* ]] || exit 0
+        gen_flags=(-f -c)
+    fi
+
+    if PASSWORD_STORE_CLIP_TIME="$DESKLETS_CLIP_TTL" pass generate "${gen_flags[@]}" "$target" "$len" >/dev/null 2>&1; then
+        desklets_notify "$TITLE" "Generated & copied: $target (${DESKLETS_CLIP_TTL}s)" "security-high"
+    else
+        desklets_notify "$TITLE" "Failed: Could not generate password" "dialog-error"
+        exit 1
+    fi
+    exit 0
+fi
+
+# --- Handle Delete Password Entry ---
+if [[ "$chosen" == "$DEL_ACTION" ]]; then
+    del_target="$(printf '%s\n' "${passwords[@]}" | desklets_menu "$PROMPT_DEL" "Select password to DELETE..." "$TITLE")"
+    [[ -z "$del_target" ]] && exit 0
+
+    target_item="$(desklets_strip_item "$ICON_KEY" "$del_target")"
+    confirm="$(printf 'Cancel\nDelete permanently: %s\n' "$target_item" | desklets_menu "Confirm? " "Are you sure?" "$TITLE")"
+
+    if [[ "$confirm" == "Delete permanently: "* ]]; then
+        if pass rm -f "$target_item" >/dev/null 2>&1; then
+            desklets_notify "$TITLE" "Deleted password: $target_item" "security-low"
+        else
+            desklets_notify "$TITLE" "Failed to delete: $target_item" "dialog-error"
+            exit 1
+        fi
+    fi
+    exit 0
+fi
+
+# --- Handle Existing Password Selection ---
+item="$(desklets_strip_item "$ICON_KEY" "$chosen")"
+
+if PASSWORD_STORE_CLIP_TIME="$DESKLETS_CLIP_TTL" pass -c "$item" >/dev/null 2>&1; then
+    desklets_notify "$TITLE" "Copied: $item (${DESKLETS_CLIP_TTL}s)" "security-high"
+else
+    desklets_notify "$TITLE" "Failed: Decryption error" "dialog-error"
+    exit 1
+fi

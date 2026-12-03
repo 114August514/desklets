@@ -1,15 +1,17 @@
 # desklets
 
-Lightweight, keyboard-first desktop widgets for Linux.
+Lightweight, keyboard-first desktop widgets.
 
-Built for speed and simplicity: pure shell scripts, instant launcher menus (`fuzzel`, `rofi`, `wofi`, or `dmenu`), Wayland/X11 clipboard integration, and zero background bloat.
+Built around a **native-lightweight first** principle: zero background bloat, instant native menus, and open data standards. Currently ships Linux (Wayland/X11) widgets powered by pure shell + `fuzzel`/`rofi`/`wofi`/`dmenu`; Windows support is planned via thin native entrypoints (e.g., PowerShell + `gopass`) sharing the same `~/.password-store` and `otpauth://` standards without adding cross-platform bloat to Linux.
 
 ## Widgets
 
-| Widget | Description | Dependencies |
-| :--- | :--- | :--- |
-| [`pass-menu`](widgets/pass-menu/pass-menu) | Instant `pass` password launcher: zero-decryption filename listing, one-hit clipboard copy with auto-clear, inline password generation, and confirmed deletion. | `pass`, launcher (`fuzzel`/`rofi`/`wofi`/`dmenu`), clipboard (`wl-copy`/`xclip`), `notify-send` (optional) |
-| [`pass-otp-menu`](widgets/pass-otp-menu/pass-otp-menu) | Dedicated 2FA (`TOTP`) launcher backed by `pass-otp`: isolated `2fa/` store, accepts `otpauth://` URIs or Base32 secrets, anti-expiry window protection, and confirmed deletion. | `pass`, `pass-otp`, launcher, clipboard (`wl-copy`/`xclip`/`xsel`), `notify-send` (optional) |
+<!-- widgets:start -->
+| Widget | Platforms | Description | Dependencies |
+| :--- | :--- | :--- | :--- |
+| [`pass-menu`](widgets/pass-menu/pass-menu) | `linux` | Instant `pass` password launcher: zero-decryption filename listing, one-hit clipboard copy with auto-clear, inline generation, and confirmed deletion. | `pass`, launcher (`fuzzel`/`rofi`/`wofi`/`dmenu`), clipboard (`wl-copy`/`xclip`), `notify-send` (optional) |
+| [`pass-otp-menu`](widgets/pass-otp-menu/pass-otp-menu) | `linux` | Dedicated 2FA (`TOTP`) launcher backed by `pass-otp`: isolated `2fa/` store, accepts `otpauth://` URIs or Base32 secrets, anti-expiry window protection, and confirmed deletion. | `pass`, `pass-otp`, launcher, clipboard (`wl-copy`/`xclip`/`xsel`), `notify-send` (optional) |
+<!-- widgets:end -->
 
 ## Quick Start
 
@@ -19,16 +21,15 @@ cd desklets
 ./install.sh
 ```
 
-By default, `./install.sh` symlinks all widgets into `~/.local/bin` (make sure `~/.local/bin` is in your `$PATH`).
+`./install.sh` symlinks all supported widgets into `~/.local/bin` (make sure `~/.local/bin` is in your `$PATH`). Symlinks are used exclusively so this repository remains the single source of truth.
 
 ### Installer options
 
 ```bash
-./install.sh --list                 # List available widgets
-./install.sh pass-menu              # Install specific widget(s)
-./install.sh --copy                 # Copy scripts + lib/common.sh instead of symlinking
-./install.sh --dir ~/bin            # Install to a custom bin directory
-./install.sh --uninstall            # Remove installed widgets
+./install.sh --list                 # List available widgets and metadata
+./install.sh pass-menu              # Link specific widget(s)
+./install.sh --dir ~/bin            # Link into a custom bin directory
+./install.sh --uninstall            # Remove installed widget symlinks
 ```
 
 ## Configuration
@@ -52,6 +53,15 @@ All widgets can be customized via environment variables without editing source f
 
 - **Niri keybindings**: see [`examples/niri-binds.kdl`](examples/niri-binds.kdl).
 - **GPG agent caching** (avoids repeated master passphrase prompts): see [`examples/gpg-agent.conf`](examples/gpg-agent.conf), then reload with `gpg-connect-agent reloadagent /bye`.
+
+## Adding or Updating a Widget
+
+Each widget stores its metadata in `widgets/<name>/desklet.conf` (the single source of truth for both `install.sh` and the widget table above). After editing or adding a `desklet.conf`, regenerate and verify the table:
+
+```bash
+./scripts/sync-readme.sh
+./scripts/sync-readme.sh --check
+```
 
 ## Security Notes
 

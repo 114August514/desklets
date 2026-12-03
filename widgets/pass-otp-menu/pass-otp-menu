@@ -5,19 +5,10 @@ set -euo pipefail
 
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/../.." && pwd)"
-COMMON_SH=""
+COMMON_SH="$REPO_ROOT/lib/common.sh"
 
-if [[ -r "$REPO_ROOT/lib/common.sh" ]]; then
-    COMMON_SH="$REPO_ROOT/lib/common.sh"
-else
-    LIB_FALLBACK="${DESKLETS_LIB_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/desklets/lib}/common.sh"
-    if [[ -r "$LIB_FALLBACK" ]]; then
-        COMMON_SH="$LIB_FALLBACK"
-    fi
-fi
-
-if [[ -z "$COMMON_SH" ]]; then
-    printf 'Pass 2FA: Could not locate lib/common.sh\n' >&2
+if [[ ! -r "$COMMON_SH" ]]; then
+    printf 'Pass 2FA: Could not locate %s\n' "$COMMON_SH" >&2
     exit 1
 fi
 

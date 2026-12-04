@@ -20,8 +20,6 @@ readonly TITLE="Pass 2FA"
 readonly STORE_DIR="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
 readonly OTP_SUBDIR="${DESKLETS_OTP_SUBDIR:-2fa}"
 
-desklets_detect_launcher "$TITLE" >/dev/null
-
 readonly ICON_CLOCK="$(desklets_icon "󰥔" "")"
 readonly ICON_ADD="$(desklets_icon "󱪠" "+")"
 readonly ICON_DEL="$(desklets_icon "" "-")"
@@ -31,26 +29,13 @@ readonly PROMPT_CLOCK="$(desklets_icon "󰥔  " "2FA ❯ ")"
 readonly PROMPT_ADD="$(desklets_icon "󱪠  " "New 2FA ❯ ")"
 readonly PROMPT_DEL="$(desklets_icon "  " "Delete 2FA ❯ ")"
 
-mapfile -t raw_entries < <("$DESKLET_BIN" otp list)
-entries=()
-for entry in "${raw_entries[@]}"; do
-    entries+=("$(desklets_fmt_item "$ICON_CLOCK" "$entry")")
-done
-
 readonly NEW_ACTION="$(desklets_fmt_item "$ICON_ADD" "Setup new 2FA")"
 readonly DEL_ACTION="$(desklets_fmt_item "$ICON_DEL" "Delete 2FA")"
 readonly SYNC_ACTION="$(desklets_fmt_item "$ICON_SYNC" "Sync 2FA")"
 
-menu_items=("$NEW_ACTION")
-[[ -d "$STORE_DIR/.git" ]] && menu_items+=("$SYNC_ACTION")
-(( ${#entries[@]} > 0 )) && menu_items+=("$DEL_ACTION" "${entries[@]}")
-
-chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "$PROMPT_CLOCK" "Search 2FA accounts..." "$TITLE")"
-[[ -z "$chosen" ]] && exit 0
-
 copy_and_notify_otp() {
     local name="$1"
-    local result code remaining err_file
+    local result code remaining err_file err_msg
     err_file="$(mktemp)"
 
     if result="$("$DESKLET_BIN" otp code "$name" --copy --format=tsv 2>"$err_file")"; then
@@ -58,44 +43,34 @@ copy_and_notify_otp() {
         IFS=$'\t' read -r code remaining <<< "$result"
         desklets_notify "$TITLE" "Copied code: $code (${remaining}s left)" "security-high"
     else
-        local err_msg
         err_msg="$(cat -- "$err_file" 2>/dev/null || true)"
         rm -f -- "$err_file"
         desklets_notify "$TITLE" "${err_msg:-Failed to generate OTP code}" "dialog-error"
-        exit 1
+        return 1
     fi
 }
 
-if [[ -d "$STORE_DIR/.git" && "$chosen" == "$SYNC_ACTION" ]]; then
-    if out="$("$DESKLET_BIN" store sync 2>&1)"; then
-        desklets_notify "Pass Sync" "$out" "security-high"
-    else
-        desklets_notify "Pass Sync" "${out:-Sync failed}" "dialog-error"
-        exit 1
-    fi
-    exit 0
-fi
-
-if [[ "$chosen" == "$NEW_ACTION" ]]; then
+handle_create() {
+    local target sub flags existing secret err
     target="$(printf '' | desklets_menu "$PROMPT_ADD" "Account name (e.g. github, google)" "$TITLE")"
-    [[ -z "$target" ]] && exit 0
+    [[ -z "$target" ]] && return 0
+
     sub="${OTP_SUBDIR#/}"
     sub="${sub%/}"
     [[ -n "$sub" ]] && target="${target#"$sub/"}"
-    [[ -z "$target" ]] && exit 0
+    [[ -z "$target" ]] && return 0
 
     flags=(--secret-file=- --no-auto-sync)
-    for existing in "${raw_entries[@]}"; do
+    for existing in "$@"; do
         if [[ "$existing" == "$target" ]]; then
-            confirm="$(printf 'Cancel\nOverwrite: %s\n' "$target" | desklets_menu "Confirm? " "Entry already exists" "$TITLE")"
-            [[ "$confirm" == "Overwrite: "* ]] || exit 0
+            desklets_confirm "$TITLE" "Entry already exists" "Overwrite: $target" || return 0
             flags+=(--overwrite)
             break
         fi
     done
 
     secret="$(printf '' | desklets_menu "Secret ❯ " "Paste otpauth:// URI or Base32 secret" "$TITLE")"
-    [[ -z "$secret" ]] && exit 0
+    [[ -z "$secret" ]] && return 0
 
     if err="$("$DESKLET_BIN" otp create "$target" "${flags[@]}" <<< "$secret" 2>&1 >/dev/null)"; then
         desklets_notify "$TITLE" "Configured 2FA for: $target" "security-high"
@@ -103,28 +78,61 @@ if [[ "$chosen" == "$NEW_ACTION" ]]; then
         copy_and_notify_otp "$target"
     else
         desklets_notify "$TITLE" "${err:-Failed to configure 2FA}" "dialog-error"
-        exit 1
+        return 1
     fi
-    exit 0
-fi
+}
 
-if [[ "$chosen" == "$DEL_ACTION" ]]; then
-    del_target="$(printf '%s\n' "${entries[@]}" | desklets_menu "$PROMPT_DEL" "Select 2FA entry to DELETE..." "$TITLE")"
-    [[ -z "$del_target" ]] && exit 0
+handle_delete() {
+    local del_target target_item err
+    del_target="$(printf '%s\n' "$@" | desklets_menu "$PROMPT_DEL" "Select 2FA entry to DELETE..." "$TITLE")"
+    [[ -z "$del_target" ]] && return 0
 
     target_item="$(desklets_strip_item "$ICON_CLOCK" "$del_target")"
-    confirm="$(printf 'Cancel\nDelete permanently: %s\n' "$target_item" | desklets_menu "Confirm? " "Are you sure?" "$TITLE")"
-    [[ "$confirm" == "Delete permanently: "* ]] || exit 0
+    desklets_confirm "$TITLE" "Are you sure?" "Delete permanently: $target_item" || return 0
 
     if err="$("$DESKLET_BIN" otp delete "$target_item" --no-auto-sync --quiet 2>&1 >/dev/null)"; then
         desklets_notify "$TITLE" "Deleted 2FA: $target_item" "security-low"
         desklets_trigger_auto_sync "$REPO_ROOT" 1
     else
         desklets_notify "$TITLE" "${err:-Failed to delete: $target_item}" "dialog-error"
-        exit 1
+        return 1
     fi
-    exit 0
-fi
+}
 
-item="$(desklets_strip_item "$ICON_CLOCK" "$chosen")"
-copy_and_notify_otp "$item"
+main() {
+    desklets_detect_launcher "$TITLE" >/dev/null
+
+    local raw_entries entries menu_items chosen item
+    mapfile -t raw_entries < <("$DESKLET_BIN" otp list)
+    entries=()
+    for item in "${raw_entries[@]}"; do
+        entries+=("$(desklets_fmt_item "$ICON_CLOCK" "$item")")
+    done
+
+    menu_items=("$NEW_ACTION")
+    [[ -d "$STORE_DIR/.git" ]] && menu_items+=("$SYNC_ACTION")
+    (( ${#entries[@]} > 0 )) && menu_items+=("$DEL_ACTION" "${entries[@]}")
+
+    chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "$PROMPT_CLOCK" "Search 2FA accounts..." "$TITLE")"
+    [[ -z "$chosen" ]] && return 0
+
+    if [[ -d "$STORE_DIR/.git" && "$chosen" == "$SYNC_ACTION" ]]; then
+        desklets_ui_sync "$DESKLET_BIN"
+        return $?
+    fi
+
+    if [[ "$chosen" == "$NEW_ACTION" ]]; then
+        handle_create "${raw_entries[@]}"
+        return $?
+    fi
+
+    if [[ "$chosen" == "$DEL_ACTION" ]]; then
+        handle_delete "${entries[@]}"
+        return $?
+    fi
+
+    item="$(desklets_strip_item "$ICON_CLOCK" "$chosen")"
+    copy_and_notify_otp "$item"
+}
+
+main "$@"

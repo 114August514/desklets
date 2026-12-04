@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# desklet (alias: dkl) - Unified resource-oriented CLI for desklets
+# desklet - Unified resource-oriented CLI for desklets
+# Supports standalone BusyBox-style multicall short commands: dpass, dotp, dstore
 
 set -euo pipefail
 
+readonly INVOKED_AS="$(basename "$0")"
 readonly SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 readonly REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 readonly COMMON_SH="$REPO_ROOT/lib/common.sh"
@@ -18,49 +20,71 @@ source "$COMMON_SH"
 desklet_usage() {
     cat <<'EOF'
 Usage: desklet GROUP COMMAND [POSITIONAL ...] [--flag=VALUE ...]
-       dkl     GROUP COMMAND [POSITIONAL ...] [--flag=VALUE ...]
 
-Resource-oriented CLI for desklets (short alias: dkl).
+Unified resource-oriented CLI for desklets.
 
-Groups:
-  secrets    Manage standard passwords in $PASSWORD_STORE_DIR
-  otp        Manage 2FA (TOTP) tokens via pass-otp
-  store      Inspect, sync, back up, and restore the password store
+Groups (and standalone short commands):
+  secrets  (dpass)   Manage standard passwords in $PASSWORD_STORE_DIR
+  otp      (dotp)    Manage 2FA (TOTP) tokens via pass-otp
+  store    (dstore)  Inspect, sync, back up, and restore the password store
 
-Run `desklet GROUP --help` for commands in a group.
+Run `desklet GROUP --help` (or `dpass --help`, `dotp --help`, `dstore --help`) for details.
 EOF
 }
 
-if (( $# == 0 )); then
-    desklet_usage
-    exit 0
-fi
+dispatch_group() {
+    local group="$1"
+    local prog_label="$2"
+    shift 2
 
-case "$1" in
-    -h|--help)
+    export DESKLET_PROG="$prog_label"
+    # shellcheck disable=SC1090
+    source "$REPO_ROOT/cli/groups/${group}.sh"
+    "group_${group}_main" "$@"
+}
+
+main() {
+    case "$INVOKED_AS" in
+        dpass)
+            dispatch_group "secrets" "dpass" "$@"
+            return $?
+            ;;
+        dotp)
+            dispatch_group "otp" "dotp" "$@"
+            return $?
+            ;;
+        dstore)
+            dispatch_group "store" "dstore" "$@"
+            return $?
+            ;;
+    esac
+
+    if (( $# == 0 )); then
         desklet_usage
-        exit 0
-        ;;
-    secrets)
-        shift
-        # shellcheck source=groups/secrets.sh
-        source "$REPO_ROOT/cli/groups/secrets.sh"
-        group_secrets_main "$@"
-        ;;
-    otp)
-        shift
-        # shellcheck source=groups/otp.sh
-        source "$REPO_ROOT/cli/groups/otp.sh"
-        group_otp_main "$@"
-        ;;
-    store)
-        shift
-        # shellcheck source=groups/store.sh
-        source "$REPO_ROOT/cli/groups/store.sh"
-        group_store_main "$@"
-        ;;
-    *)
-        desklets_err "desklet: unknown group '$1'. Run 'desklet --help' for usage."
-        exit 2
-        ;;
-esac
+        return 0
+    fi
+
+    case "$1" in
+        -h|--help)
+            desklet_usage
+            return 0
+            ;;
+        secrets)
+            shift
+            dispatch_group "secrets" "desklet secrets" "$@"
+            ;;
+        otp)
+            shift
+            dispatch_group "otp" "desklet otp" "$@"
+            ;;
+        store)
+            shift
+            dispatch_group "store" "desklet store" "$@"
+            ;;
+        *)
+            desklets_usage_err "desklet" "unknown group '$1'. Run 'desklet --help' for usage."
+            ;;
+    esac
+}
+
+main "$@"

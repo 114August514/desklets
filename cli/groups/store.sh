@@ -1,70 +1,7 @@
 #!/usr/bin/env bash
-# desklet store group: describe | sync | backup | restore
+# desklet store group (short command: dstore): describe | sync | backup | restore
 
-store_usage() {
-    cat <<'EOF'
-Usage: desklet store COMMAND [POSITIONAL ...] [--flag=VALUE ...]
-
-Inspect, sync, back up, and restore $PASSWORD_STORE_DIR across Git hosts
-(GitHub, GitLab, Gitea, self-hosted SSH, multi-mirror) and optional rclone cloud storage.
-
-Commands:
-  describe   Print store path, Git remotes, tracking status, and backup target
-  sync       Pull-rebase primary remote, push primary & mirrors, and optionally back up
-  backup     Upload a standalone Git bundle (GPG-encrypted by default) via rclone
-  restore    Restore store from an rclone backup bundle into a new directory
-
-Run `desklet store COMMAND --help` for command-specific flags.
-EOF
-}
-
-store_describe_usage() {
-    cat <<'EOF'
-Usage: desklet store describe [--remote=NAME] [--mirrors=LIST] [--backup-remote=REMOTE]
-
-Print store, Git remote, tracking status, and backup configuration to stdout.
-EOF
-}
-
-store_sync_usage() {
-    cat <<'EOF'
-Usage: desklet store sync [--remote=NAME] [--mirrors=LIST]
-                          [--backup | --no-backup] [--backup-remote=REMOTE]
-                          [--backup-name=NAME] [--encrypt | --no-encrypt]
-                          [--quiet | --no-quiet]
-
-Synchronize $PASSWORD_STORE_DIR with primary Git remote, optional Git mirrors,
-and optional rclone cloud backup.
-
-Flags:
-  --remote=NAME              Primary Git remote (default: DESKLETS_PASS_REMOTE or origin)
-  --mirrors=LIST             Extra Git remotes (comma/space-separated; default: DESKLETS_PASS_MIRRORS)
-  --backup / --no-backup     Run rclone backup if backup remote is configured (default: --backup)
-  --backup-remote=REMOTE     Override DESKLETS_PASS_BACKUP_REMOTE
-  --backup-name=NAME         Override DESKLETS_PASS_BACKUP_NAME
-  --encrypt / --no-encrypt   GPG-encrypt backup bundle using .gpg-id (default: DESKLETS_PASS_BACKUP_ENCRYPT=1)
-  --quiet / --no-quiet       Suppress stdout summary and no-op silently if Git is unconfigured
-  -h, --help                 Show this help message
-EOF
-}
-
-store_backup_usage() {
-    cat <<'EOF'
-Usage: desklet store backup [--backup-remote=REMOTE] [--backup-name=NAME]
-                            [--encrypt | --no-encrypt] [--quiet | --no-quiet]
-
-Create a full `git bundle` of $PASSWORD_STORE_DIR and upload it via rclone.
-EOF
-}
-
-store_restore_usage() {
-    cat <<'EOF'
-Usage: desklet store restore DEST [--backup-remote=REMOTE] [--backup-name=NAME]
-                             [--encrypt | --no-encrypt] [--quiet | --no-quiet]
-
-Download the backup bundle from rclone, decrypt if encrypted, and clone into DEST.
-EOF
-}
+# --- 1. Helpers ---
 
 store_parse_mirrors() {
     local mirrors_raw="$1"
@@ -159,7 +96,78 @@ store_run_backup() {
     return "$rc"
 }
 
+# --- 2. Usage ---
+
+store_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} COMMAND [POSITIONAL ...] [--flag=VALUE ...]
+Canonical: desklet store (short command: dstore)
+
+Inspect, sync, back up, and restore \$PASSWORD_STORE_DIR across Git hosts
+(GitHub, GitLab, Gitea, self-hosted SSH, multi-mirror) and optional rclone cloud storage.
+
+Commands:
+  describe   Print store path, Git remotes, tracking status, and backup target
+  sync       Pull-rebase primary remote, push primary & mirrors, and optionally back up
+  backup     Upload a standalone Git bundle (GPG-encrypted by default) via rclone
+  restore    Restore store from an rclone backup bundle into a new directory
+
+Run \`${DESKLET_PROG} COMMAND --help\` for command-specific flags.
+EOF
+}
+
+store_describe_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} describe [--remote=NAME] [--mirrors=LIST] [--backup-remote=REMOTE]
+
+Print store, Git remote, tracking status, and backup configuration to stdout.
+EOF
+}
+
+store_sync_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} sync [--remote=NAME] [--mirrors=LIST]
+                          [--backup | --no-backup] [--backup-remote=REMOTE]
+                          [--backup-name=NAME] [--encrypt | --no-encrypt]
+                          [--quiet | --no-quiet]
+
+Synchronize \$PASSWORD_STORE_DIR with primary Git remote, optional Git mirrors,
+and optional rclone cloud backup.
+
+Flags:
+  --remote=NAME              Primary Git remote (default: DESKLETS_PASS_REMOTE or origin)
+  --mirrors=LIST             Extra Git remotes (comma/space-separated; default: DESKLETS_PASS_MIRRORS)
+  --backup / --no-backup     Run rclone backup if backup remote is configured (default: --backup)
+  --backup-remote=REMOTE     Override DESKLETS_PASS_BACKUP_REMOTE
+  --backup-name=NAME         Override DESKLETS_PASS_BACKUP_NAME
+  --encrypt / --no-encrypt   GPG-encrypt backup bundle using .gpg-id (default: DESKLETS_PASS_BACKUP_ENCRYPT=1)
+  --quiet / --no-quiet       Suppress stdout summary and no-op silently if Git is unconfigured
+  -h, --help                 Show this help message
+EOF
+}
+
+store_backup_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} backup [--backup-remote=REMOTE] [--backup-name=NAME]
+                            [--encrypt | --no-encrypt] [--quiet | --no-quiet]
+
+Create a full \`git bundle\` of \$PASSWORD_STORE_DIR and upload it via rclone.
+EOF
+}
+
+store_restore_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} restore DEST [--backup-remote=REMOTE] [--backup-name=NAME]
+                             [--encrypt | --no-encrypt] [--quiet | --no-quiet]
+
+Download the backup bundle from rclone, decrypt if encrypted, and clone into DEST.
+EOF
+}
+
+# --- 3. Command Handlers ---
+
 store_cmd_describe() {
+    local cmd_path="${DESKLET_PROG} describe"
     local store_dir="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
     local remote="${DESKLETS_PASS_REMOTE:-origin}"
     local mirrors_raw="${DESKLETS_PASS_MIRRORS:-}"
@@ -170,16 +178,13 @@ store_cmd_describe() {
     while (( $# > 0 )); do
         case "$1" in
             --remote=*) remote="${1#*=}"; shift ;;
-            --remote) [[ $# -ge 2 ]] || { desklets_err "desklet store describe: --remote requires a value"; return 2; }; remote="$2"; shift 2 ;;
+            --remote) desklets_need_val "$cmd_path" "$1" "$#" || return 2; remote="$2"; shift 2 ;;
             --mirrors=*) mirrors_raw="${1#*=}"; shift ;;
-            --mirrors) [[ $# -ge 2 ]] || { desklets_err "desklet store describe: --mirrors requires a value"; return 2; }; mirrors_raw="$2"; shift 2 ;;
+            --mirrors) desklets_need_val "$cmd_path" "$1" "$#" || return 2; mirrors_raw="$2"; shift 2 ;;
             --backup-remote=*) backup_remote="${1#*=}"; shift ;;
-            --backup-remote) [[ $# -ge 2 ]] || { desklets_err "desklet store describe: --backup-remote requires a value"; return 2; }; backup_remote="$2"; shift 2 ;;
+            --backup-remote) desklets_need_val "$cmd_path" "$1" "$#" || return 2; backup_remote="$2"; shift 2 ;;
             -h|--help) store_describe_usage; return 0 ;;
-            *)
-                desklets_err "desklet store describe: unknown flag '$1'"
-                return 2
-                ;;
+            *) desklets_usage_err "$cmd_path" "unknown flag '$1'"; return 2 ;;
         esac
     done
 
@@ -218,6 +223,7 @@ store_cmd_describe() {
 }
 
 store_cmd_sync() {
+    local cmd_path="${DESKLET_PROG} sync"
     local store_dir="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
     local remote="${DESKLETS_PASS_REMOTE:-origin}"
     local mirrors_raw="${DESKLETS_PASS_MIRRORS:-}"
@@ -230,13 +236,13 @@ store_cmd_sync() {
     while (( $# > 0 )); do
         case "$1" in
             --remote=*) remote="${1#*=}"; shift ;;
-            --remote) [[ $# -ge 2 ]] || { desklets_err "desklet store sync: --remote requires a value"; return 2; }; remote="$2"; shift 2 ;;
+            --remote) desklets_need_val "$cmd_path" "$1" "$#" || return 2; remote="$2"; shift 2 ;;
             --mirrors=*) mirrors_raw="${1#*=}"; shift ;;
-            --mirrors) [[ $# -ge 2 ]] || { desklets_err "desklet store sync: --mirrors requires a value"; return 2; }; mirrors_raw="$2"; shift 2 ;;
+            --mirrors) desklets_need_val "$cmd_path" "$1" "$#" || return 2; mirrors_raw="$2"; shift 2 ;;
             --backup-remote=*) backup_remote="${1#*=}"; shift ;;
-            --backup-remote) [[ $# -ge 2 ]] || { desklets_err "desklet store sync: --backup-remote requires a value"; return 2; }; backup_remote="$2"; shift 2 ;;
+            --backup-remote) desklets_need_val "$cmd_path" "$1" "$#" || return 2; backup_remote="$2"; shift 2 ;;
             --backup-name=*) backup_name="${1#*=}"; shift ;;
-            --backup-name) [[ $# -ge 2 ]] || { desklets_err "desklet store sync: --backup-name requires a value"; return 2; }; backup_name="$2"; shift 2 ;;
+            --backup-name) desklets_need_val "$cmd_path" "$1" "$#" || return 2; backup_name="$2"; shift 2 ;;
             --backup) do_backup=1; shift ;;
             --no-backup) do_backup=0; shift ;;
             --encrypt) encrypt=1; shift ;;
@@ -244,10 +250,7 @@ store_cmd_sync() {
             --quiet|-q) quiet=1; shift ;;
             --no-quiet) quiet=0; shift ;;
             -h|--help) store_sync_usage; return 0 ;;
-            *)
-                desklets_err "desklet store sync: unknown flag '$1'"
-                return 2
-                ;;
+            *) desklets_usage_err "$cmd_path" "unknown flag '$1'"; return 2 ;;
         esac
     done
 
@@ -351,6 +354,7 @@ store_cmd_sync() {
 }
 
 store_cmd_backup() {
+    local cmd_path="${DESKLET_PROG} backup"
     local store_dir="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
     local backup_remote="${DESKLETS_PASS_BACKUP_REMOTE:-}"
     local backup_name="${DESKLETS_PASS_BACKUP_NAME:-password-store.bundle}"
@@ -360,18 +364,15 @@ store_cmd_backup() {
     while (( $# > 0 )); do
         case "$1" in
             --backup-remote=*) backup_remote="${1#*=}"; shift ;;
-            --backup-remote) [[ $# -ge 2 ]] || { desklets_err "desklet store backup: --backup-remote requires a value"; return 2; }; backup_remote="$2"; shift 2 ;;
+            --backup-remote) desklets_need_val "$cmd_path" "$1" "$#" || return 2; backup_remote="$2"; shift 2 ;;
             --backup-name=*) backup_name="${1#*=}"; shift ;;
-            --backup-name) [[ $# -ge 2 ]] || { desklets_err "desklet store backup: --backup-name requires a value"; return 2; }; backup_name="$2"; shift 2 ;;
+            --backup-name) desklets_need_val "$cmd_path" "$1" "$#" || return 2; backup_name="$2"; shift 2 ;;
             --encrypt) encrypt=1; shift ;;
             --no-encrypt) encrypt=0; shift ;;
             --quiet|-q) quiet=1; shift ;;
             --no-quiet) quiet=0; shift ;;
             -h|--help) store_backup_usage; return 0 ;;
-            *)
-                desklets_err "desklet store backup: unknown flag '$1'"
-                return 2
-                ;;
+            *) desklets_usage_err "$cmd_path" "unknown flag '$1'"; return 2 ;;
         esac
     done
 
@@ -404,6 +405,7 @@ store_cmd_backup() {
 }
 
 store_cmd_restore() {
+    local cmd_path="${DESKLET_PROG} restore"
     local backup_remote="${DESKLETS_PASS_BACKUP_REMOTE:-}"
     local backup_name="${DESKLETS_PASS_BACKUP_NAME:-password-store.bundle}"
     local encrypt="${DESKLETS_PASS_BACKUP_ENCRYPT:-1}"
@@ -413,9 +415,9 @@ store_cmd_restore() {
     while (( $# > 0 )); do
         case "$1" in
             --backup-remote=*) backup_remote="${1#*=}"; shift ;;
-            --backup-remote) [[ $# -ge 2 ]] || { desklets_err "desklet store restore: --backup-remote requires a value"; return 2; }; backup_remote="$2"; shift 2 ;;
+            --backup-remote) desklets_need_val "$cmd_path" "$1" "$#" || return 2; backup_remote="$2"; shift 2 ;;
             --backup-name=*) backup_name="${1#*=}"; shift ;;
-            --backup-name) [[ $# -ge 2 ]] || { desklets_err "desklet store restore: --backup-name requires a value"; return 2; }; backup_name="$2"; shift 2 ;;
+            --backup-name) desklets_need_val "$cmd_path" "$1" "$#" || return 2; backup_name="$2"; shift 2 ;;
             --encrypt) encrypt=1; shift ;;
             --no-encrypt) encrypt=0; shift ;;
             --quiet|-q) quiet=1; shift ;;
@@ -424,34 +426,20 @@ store_cmd_restore() {
             --)
                 shift
                 while (( $# > 0 )); do
-                    if [[ -n "$dest_dir" ]]; then
-                        desklets_err "desklet store restore: unexpected positional argument '$1'"
-                        return 2
-                    fi
-                    dest_dir="$1"
-                    shift
+                    [[ -z "$dest_dir" ]] || { desklets_usage_err "$cmd_path" "unexpected positional argument '$1'"; return 2; }
+                    dest_dir="$1"; shift
                 done
                 break
                 ;;
-            -*)
-                desklets_err "desklet store restore: unknown flag '$1'"
-                return 2
-                ;;
+            -*) desklets_usage_err "$cmd_path" "unknown flag '$1'"; return 2 ;;
             *)
-                if [[ -n "$dest_dir" ]]; then
-                    desklets_err "desklet store restore: unexpected positional argument '$1'"
-                    return 2
-                fi
-                dest_dir="$1"
-                shift
+                [[ -z "$dest_dir" ]] || { desklets_usage_err "$cmd_path" "unexpected positional argument '$1'"; return 2; }
+                dest_dir="$1"; shift
                 ;;
         esac
     done
 
-    if [[ -z "$dest_dir" ]]; then
-        desklets_err "desklet store restore: DEST directory is required"
-        return 2
-    fi
+    [[ -n "$dest_dir" ]] || { desklets_usage_err "$cmd_path" "DEST directory is required"; return 2; }
     [[ -n "$backup_remote" ]] || { desklets_err "DESKLETS_PASS_BACKUP_REMOTE (--backup-remote) is not set"; return 1; }
     desklets_cli_require git rclone
 
@@ -500,6 +488,8 @@ store_cmd_restore() {
     (( quiet == 1 )) || printf 'Restored store to %s\n' "$dest_dir"
 }
 
+# --- 4. Group Router ---
+
 group_store_main() {
     if (( $# == 0 )); then
         store_usage
@@ -515,8 +505,7 @@ group_store_main() {
         backup) store_cmd_backup "$@" ;;
         restore) store_cmd_restore "$@" ;;
         *)
-            desklets_err "desklet store: unknown command '$cmd'. Run 'desklet store --help' for usage."
-            return 2
+            desklets_usage_err "$DESKLET_PROG" "unknown command '$cmd'. Run '${DESKLET_PROG} --help' for usage."
             ;;
     esac
 }

@@ -52,6 +52,23 @@ desklets_err() {
     printf '%s\n' "$message" >&2
 }
 
+desklets_usage_err() {
+    local cmd_path="$1"
+    local message="$2"
+    printf '%s: %s\n' "$cmd_path" "$message" >&2
+    return 2
+}
+
+desklets_need_val() {
+    local cmd_path="$1"
+    local flag="$2"
+    local argc="$3"
+    if (( argc < 2 )); then
+        desklets_usage_err "$cmd_path" "$flag requires a value"
+        return 2
+    fi
+}
+
 desklets_cli_require() {
     local missing=()
     local cmd
@@ -266,6 +283,29 @@ desklets_strip_item() {
     else
         printf '%s' "$line"
     fi
+}
+
+desklets_confirm() {
+    local title="$1"
+    local placeholder="$2"
+    local confirm_label="$3"
+    local choice
+
+    choice="$(printf 'Cancel\n%s\n' "$confirm_label" | desklets_menu "Confirm? " "$placeholder" "$title")"
+    [[ "$choice" == "$confirm_label" ]]
+}
+
+desklets_ui_sync() {
+    local desklet_bin="$1"
+    local out=""
+
+    if out="$("$desklet_bin" store sync 2>&1)"; then
+        desklets_notify "Pass Sync" "$out" "security-high"
+        return 0
+    fi
+
+    desklets_notify "Pass Sync" "${out:-Sync failed}" "dialog-error"
+    return 1
 }
 
 desklets_trigger_auto_sync() {

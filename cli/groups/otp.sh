@@ -1,74 +1,7 @@
 #!/usr/bin/env bash
-# desklet otp group: list | create | code | delete
+# desklet otp group (short command: dotp): list | create | code | delete
 
-otp_usage() {
-    cat <<'EOF'
-Usage: desklet otp COMMAND [POSITIONAL ...] [--flag=VALUE ...]
-
-Manage 2FA (TOTP) tokens in $PASSWORD_STORE_DIR/$DESKLETS_OTP_SUBDIR (default: 2fa).
-
-Commands:
-  list      List configured 2FA account names
-  create    Create or replace a 2FA token from stdin or file
-  code      Generate a 6-digit TOTP code (with anti-expiry protection)
-  delete    Permanently delete a 2FA token
-
-Run `desklet otp COMMAND --help` for command-specific flags.
-EOF
-}
-
-otp_list_usage() {
-    cat <<'EOF'
-Usage: desklet otp list
-
-List configured 2FA account names to stdout, one per line.
-EOF
-}
-
-otp_create_usage() {
-    cat <<'EOF'
-Usage: desklet otp create NAME [--secret-file=PATH|-] [--overwrite | --no-overwrite]
-                          [--auto-sync | --no-auto-sync]
-
-Create a 2FA entry from an otpauth:// URI or Base32 secret read from --secret-file
-(default: `-` for standard input; avoids exposing secrets in process arguments).
-
-Flags:
-  --secret-file=PATH|-          Read secret from file or `-` for stdin (default: -)
-  --overwrite / --no-overwrite  Overwrite existing entry (default: --no-overwrite)
-  --auto-sync / --no-auto-sync  Trigger quiet store sync in background (default: --auto-sync)
-  -h, --help                    Show this help message
-EOF
-}
-
-otp_code_usage() {
-    cat <<'EOF'
-Usage: desklet otp code NAME [--min-ttl=SECONDS] [--copy | --no-copy]
-                        [--ttl=SECONDS] [--format=value|tsv]
-
-Compute the current 6-digit TOTP code for NAME.
-
-Flags:
-  --min-ttl=SECONDS    Wait for next 30s period if fewer seconds remain (default: DESKLETS_OTP_MIN_TTL or 5)
-  --copy / --no-copy   Copy code to clipboard (default: --no-copy)
-  --ttl=SECONDS        Clipboard auto-clear timeout when --copy is set (default: DESKLETS_CLIP_TTL or 45)
-  --format=value|tsv   Output `code` (`value`) or `code<TAB>remaining` (`tsv`) (default: value)
-  -h, --help           Show this help message
-EOF
-}
-
-otp_delete_usage() {
-    cat <<'EOF'
-Usage: desklet otp delete NAME [--auto-sync | --no-auto-sync] [--quiet | --no-quiet]
-
-Delete 2FA entry NAME.
-
-Flags:
-  --auto-sync / --no-auto-sync  Trigger quiet store sync in background (default: --auto-sync)
-  --quiet / --no-quiet       Reserved quiet flag for caller consistency
-  -h, --help                 Show this help message
-EOF
-}
+# --- 1. Helpers ---
 
 otp_subdir() {
     local sub="${DESKLETS_OTP_SUBDIR:-2fa}"
@@ -104,18 +37,91 @@ otp_require_extension() {
     fi
 }
 
+# --- 2. Usage ---
+
+otp_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} COMMAND [POSITIONAL ...] [--flag=VALUE ...]
+Canonical: desklet otp (short command: dotp)
+
+Manage 2FA (TOTP) tokens in \$PASSWORD_STORE_DIR/\$DESKLETS_OTP_SUBDIR (default: 2fa).
+
+Commands:
+  list      List configured 2FA account names
+  create    Create or replace a 2FA token from stdin or file
+  code      Generate a 6-digit TOTP code (with anti-expiry protection)
+  delete    Permanently delete a 2FA token
+
+Run \`${DESKLET_PROG} COMMAND --help\` for command-specific flags.
+EOF
+}
+
+otp_list_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} list
+
+List configured 2FA account names to stdout, one per line.
+EOF
+}
+
+otp_create_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} create NAME [--secret-file=PATH|-] [--overwrite | --no-overwrite]
+                          [--auto-sync | --no-auto-sync]
+
+Create a 2FA entry from an otpauth:// URI or Base32 secret read from --secret-file
+(default: \`-\` for standard input; avoids exposing secrets in process arguments).
+
+Flags:
+  --secret-file=PATH|-          Read secret from file or \`-\` for stdin (default: -)
+  --overwrite / --no-overwrite  Overwrite existing entry (default: --no-overwrite)
+  --auto-sync / --no-auto-sync  Trigger quiet store sync in background (default: --auto-sync)
+  -h, --help                    Show this help message
+EOF
+}
+
+otp_code_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} code NAME [--min-ttl=SECONDS] [--copy | --no-copy]
+                        [--ttl=SECONDS] [--format=value|tsv]
+
+Compute the current 6-digit TOTP code for NAME.
+
+Flags:
+  --min-ttl=SECONDS    Wait for next 30s period if fewer seconds remain (default: DESKLETS_OTP_MIN_TTL or 5)
+  --copy / --no-copy   Copy code to clipboard (default: --no-copy)
+  --ttl=SECONDS        Clipboard auto-clear timeout when --copy is set (default: DESKLETS_CLIP_TTL or 45)
+  --format=value|tsv   Output \`code\` (\`value\`) or \`code<TAB>remaining\` (\`tsv\`) (default: value)
+  -h, --help           Show this help message
+EOF
+}
+
+otp_delete_usage() {
+    cat <<EOF
+Usage: ${DESKLET_PROG} delete NAME [--auto-sync | --no-auto-sync] [--quiet | --no-quiet]
+
+Delete 2FA entry NAME.
+
+Flags:
+  --auto-sync / --no-auto-sync  Trigger quiet store sync in background (default: --auto-sync)
+  --quiet / --no-quiet          Reserved quiet flag for caller consistency
+  -h, --help                    Show this help message
+EOF
+}
+
+# --- 3. Command Handlers ---
+
 otp_cmd_list() {
+    local cmd_path="${DESKLET_PROG} list"
+    local dir file rel
+
     while (( $# > 0 )); do
         case "$1" in
             -h|--help) otp_list_usage; return 0 ;;
-            *)
-                desklets_err "desklet otp list: unknown flag '$1'"
-                return 2
-                ;;
+            *) desklets_usage_err "$cmd_path" "unknown flag '$1'"; return 2 ;;
         esac
     done
 
-    local dir file rel
     dir="$(otp_dir)"
     [[ -d "$dir" ]] || return 0
 
@@ -127,6 +133,7 @@ otp_cmd_list() {
 }
 
 otp_cmd_create() {
+    local cmd_path="${DESKLET_PROG} create"
     local store_dir="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
     local secret_file="-"
     local overwrite=0
@@ -135,15 +142,8 @@ otp_cmd_create() {
 
     while (( $# > 0 )); do
         case "$1" in
-            --secret-file=*)
-                secret_file="${1#*=}"
-                shift
-                ;;
-            --secret-file)
-                [[ $# -ge 2 ]] || { desklets_err "desklet otp create: --secret-file requires a path or '-'"; return 2; }
-                secret_file="$2"
-                shift 2
-                ;;
+            --secret-file=*) secret_file="${1#*=}"; shift ;;
+            --secret-file) desklets_need_val "$cmd_path" "$1" "$#" || return 2; secret_file="$2"; shift 2 ;;
             --overwrite) overwrite=1; shift ;;
             --no-overwrite) overwrite=0; shift ;;
             --auto-sync) auto_sync=1; shift ;;
@@ -152,43 +152,26 @@ otp_cmd_create() {
             --)
                 shift
                 while (( $# > 0 )); do
-                    if [[ -n "$name" ]]; then
-                        desklets_err "desklet otp create: unexpected positional argument '$1'"
-                        return 2
-                    fi
-                    name="$1"
-                    shift
+                    [[ -z "$name" ]] || { desklets_usage_err "$cmd_path" "unexpected positional argument '$1'"; return 2; }
+                    name="$1"; shift
                 done
                 break
                 ;;
-            -*)
-                desklets_err "desklet otp create: unknown flag '$1'"
-                return 2
-                ;;
+            -*) desklets_usage_err "$cmd_path" "unknown flag '$1'"; return 2 ;;
             *)
-                if [[ -n "$name" ]]; then
-                    desklets_err "desklet otp create: unexpected positional argument '$1'"
-                    return 2
-                fi
-                name="$1"
-                shift
+                [[ -z "$name" ]] || { desklets_usage_err "$cmd_path" "unexpected positional argument '$1'"; return 2; }
+                name="$1"; shift
                 ;;
         esac
     done
 
-    if [[ -z "$name" ]]; then
-        desklets_err "desklet otp create: NAME is required"
-        return 2
-    fi
+    [[ -n "$name" ]] || { desklets_usage_err "$cmd_path" "NAME is required"; return 2; }
 
     local sub short_name full_target
     sub="$(otp_subdir)"
     short_name="$name"
     [[ -n "$sub" ]] && short_name="${short_name#"$sub/"}"
-    if [[ -z "$short_name" ]]; then
-        desklets_err "desklet otp create: NAME is required"
-        return 2
-    fi
+    [[ -n "$short_name" ]] || { desklets_usage_err "$cmd_path" "NAME is required"; return 2; }
     full_target="$(otp_full_path "$short_name")"
 
     otp_require_extension
@@ -206,13 +189,9 @@ otp_cmd_create() {
         IFS= read -r secret < "$secret_file" || true
     fi
 
-    # Trim leading/trailing whitespace
     secret="${secret#"${secret%%[![:space:]]*}"}"
     secret="${secret%"${secret##*[![:space:]]}"}"
-    if [[ -z "$secret" ]]; then
-        desklets_err "Empty 2FA secret provided"
-        return 1
-    fi
+    [[ -n "$secret" ]] || { desklets_err "Empty 2FA secret provided"; return 1; }
 
     local err_out=""
     if [[ "$secret" == otpauth://* ]]; then
@@ -234,6 +213,7 @@ otp_cmd_create() {
 }
 
 otp_cmd_code() {
+    local cmd_path="${DESKLET_PROG} code"
     local min_ttl="${DESKLETS_OTP_MIN_TTL:-5}"
     local copy_clip=0
     local ttl="$DESKLETS_CLIP_TTL"
@@ -242,75 +222,40 @@ otp_cmd_code() {
 
     while (( $# > 0 )); do
         case "$1" in
-            --min-ttl=*)
-                min_ttl="${1#*=}"
-                shift
-                ;;
-            --min-ttl)
-                [[ $# -ge 2 ]] || { desklets_err "desklet otp code: --min-ttl requires a value"; return 2; }
-                min_ttl="$2"
-                shift 2
-                ;;
+            --min-ttl=*) min_ttl="${1#*=}"; shift ;;
+            --min-ttl) desklets_need_val "$cmd_path" "$1" "$#" || return 2; min_ttl="$2"; shift 2 ;;
             --copy) copy_clip=1; shift ;;
             --no-copy) copy_clip=0; shift ;;
-            --ttl=*)
-                ttl="${1#*=}"
-                shift
-                ;;
-            --ttl)
-                [[ $# -ge 2 ]] || { desklets_err "desklet otp code: --ttl requires a value"; return 2; }
-                ttl="$2"
-                shift 2
-                ;;
-            --format=*)
-                format="${1#*=}"
-                shift
-                ;;
-            --format)
-                [[ $# -ge 2 ]] || { desklets_err "desklet otp code: --format requires a value"; return 2; }
-                format="$2"
-                shift 2
-                ;;
+            --ttl=*) ttl="${1#*=}"; shift ;;
+            --ttl) desklets_need_val "$cmd_path" "$1" "$#" || return 2; ttl="$2"; shift 2 ;;
+            --format=*) format="${1#*=}"; shift ;;
+            --format) desklets_need_val "$cmd_path" "$1" "$#" || return 2; format="$2"; shift 2 ;;
             -h|--help) otp_code_usage; return 0 ;;
             --)
                 shift
                 while (( $# > 0 )); do
-                    if [[ -n "$name" ]]; then
-                        desklets_err "desklet otp code: unexpected positional argument '$1'"
-                        return 2
-                    fi
-                    name="$1"
-                    shift
+                    [[ -z "$name" ]] || { desklets_usage_err "$cmd_path" "unexpected positional argument '$1'"; return 2; }
+                    name="$1"; shift
                 done
                 break
                 ;;
-            -*)
-                desklets_err "desklet otp code: unknown flag '$1'"
-                return 2
-                ;;
+            -*) desklets_usage_err "$cmd_path" "unknown flag '$1'"; return 2 ;;
             *)
-                if [[ -n "$name" ]]; then
-                    desklets_err "desklet otp code: unexpected positional argument '$1'"
-                    return 2
-                fi
-                name="$1"
-                shift
+                [[ -z "$name" ]] || { desklets_usage_err "$cmd_path" "unexpected positional argument '$1'"; return 2; }
+                name="$1"; shift
                 ;;
         esac
     done
 
-    if [[ -z "$name" ]]; then
-        desklets_err "desklet otp code: NAME is required"
+    [[ -n "$name" ]] || { desklets_usage_err "$cmd_path" "NAME is required"; return 2; }
+    [[ "$min_ttl" =~ ^[0-9]+$ && "$ttl" =~ ^[0-9]+$ ]] || {
+        desklets_usage_err "$cmd_path" "--min-ttl and --ttl must be non-negative integers"
         return 2
-    fi
-    if [[ ! "$min_ttl" =~ ^[0-9]+$ || ! "$ttl" =~ ^[0-9]+$ ]]; then
-        desklets_err "desklet otp code: --min-ttl and --ttl must be non-negative integers"
+    }
+    [[ "$format" == "value" || "$format" == "tsv" ]] || {
+        desklets_usage_err "$cmd_path" "unsupported format '$format' (expected: value or tsv)"
         return 2
-    fi
-    if [[ "$format" != "value" && "$format" != "tsv" ]]; then
-        desklets_err "desklet otp code: unsupported format '$format' (expected: value or tsv)"
-        return 2
-    fi
+    }
 
     otp_require_extension
 
@@ -332,9 +277,7 @@ otp_cmd_code() {
     fi
 
     if (( copy_clip == 1 )); then
-        if ! (desklets_copy "$code" "$ttl" "desklet") ; then
-            return 1
-        fi
+        (desklets_copy "$code" "$ttl" "desklet") || return 1
     fi
 
     if [[ "$format" == "tsv" ]]; then
@@ -345,6 +288,7 @@ otp_cmd_code() {
 }
 
 otp_cmd_delete() {
+    local cmd_path="${DESKLET_PROG} delete"
     local auto_sync="${DESKLETS_PASS_AUTO_SYNC:-1}"
     local quiet=0
     local name=""
@@ -353,40 +297,26 @@ otp_cmd_delete() {
         case "$1" in
             --auto-sync) auto_sync=1; shift ;;
             --no-auto-sync) auto_sync=0; shift ;;
-            --quiet) quiet=1; shift ;;
+            --quiet|-q) quiet=1; shift ;;
             --no-quiet) quiet=0; shift ;;
             -h|--help) otp_delete_usage; return 0 ;;
             --)
                 shift
                 while (( $# > 0 )); do
-                    if [[ -n "$name" ]]; then
-                        desklets_err "desklet otp delete: unexpected positional argument '$1'"
-                        return 2
-                    fi
-                    name="$1"
-                    shift
+                    [[ -z "$name" ]] || { desklets_usage_err "$cmd_path" "unexpected positional argument '$1'"; return 2; }
+                    name="$1"; shift
                 done
                 break
                 ;;
-            -*)
-                desklets_err "desklet otp delete: unknown flag '$1'"
-                return 2
-                ;;
+            -*) desklets_usage_err "$cmd_path" "unknown flag '$1'"; return 2 ;;
             *)
-                if [[ -n "$name" ]]; then
-                    desklets_err "desklet otp delete: unexpected positional argument '$1'"
-                    return 2
-                fi
-                name="$1"
-                shift
+                [[ -z "$name" ]] || { desklets_usage_err "$cmd_path" "unexpected positional argument '$1'"; return 2; }
+                name="$1"; shift
                 ;;
         esac
     done
 
-    if [[ -z "$name" ]]; then
-        desklets_err "desklet otp delete: NAME is required"
-        return 2
-    fi
+    [[ -n "$name" ]] || { desklets_usage_err "$cmd_path" "NAME is required"; return 2; }
 
     desklets_cli_require pass
 
@@ -403,6 +333,8 @@ otp_cmd_delete() {
     (( quiet == 1 )) || true
 }
 
+# --- 4. Group Router ---
+
 group_otp_main() {
     if (( $# == 0 )); then
         otp_usage
@@ -418,8 +350,7 @@ group_otp_main() {
         code) otp_cmd_code "$@" ;;
         delete) otp_cmd_delete "$@" ;;
         *)
-            desklets_err "desklet otp: unknown command '$cmd'. Run 'desklet otp --help' for usage."
-            return 2
+            desklets_usage_err "$DESKLET_PROG" "unknown command '$cmd'. Run '${DESKLET_PROG} --help' for usage."
             ;;
     esac
 }

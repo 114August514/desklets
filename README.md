@@ -2,14 +2,14 @@
 
 Lightweight, keyboard-first desktop widgets.
 
-Built around a **native-lightweight first** and **CLI-first** architecture: all core logic lives in a clean resource-oriented CLI (`desklet`, short alias `dkl`), while desktop menus (`pass-menu`, `pass-otp-menu`) are thin launcher wrappers (`fuzzel`, `rofi`, `wofi`, or `dmenu`). Currently ships Linux (Wayland/X11) components; Windows support is planned via thin native entrypoints sharing open standards (`~/.password-store`, `otpauth://`) without adding bloat to Linux.
+Built around a **native-lightweight first** and **CLI-first** architecture: all core logic lives in a clean resource-oriented CLI (`desklet`) with BusyBox-style standalone short commands (`dpass`, `dotp`, `dstore`), while desktop menus (`pass-menu`, `pass-otp-menu`) are thin launcher wrappers (`fuzzel`, `rofi`, `wofi`, or `dmenu`). Currently ships Linux (Wayland/X11) components; Windows support is planned via thin native entrypoints sharing open standards (`~/.password-store`, `otpauth://`) without adding bloat to Linux.
 
 ## Components
 
 <!-- widgets:start -->
 | Component | Layer | Aliases | Platforms | Description | Dependencies |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [`desklet`](cli/desklet) | `cli` | `dkl` | `linux` | Unified resource-oriented CLI (`secrets`, `otp`, `store`) following Google CLI conventions. | `pass`, `git`, `flock`, `pass-otp` (for `otp`), `wl-copy`/`xclip`/`xsel` (for `--copy`), `rclone`/`gpg` (optional, cloud backup) |
+| [`desklet`](cli/desklet) | `cli` | `dpass`, `dotp`, `dstore` | `linux` | Unified resource-oriented CLI (`secrets`, `otp`, `store`) with standalone short commands (`dpass`, `dotp`, `dstore`). | `pass`, `git`, `flock`, `pass-otp` (for `otp`), `wl-copy`/`xclip`/`xsel` (for `--copy`), `rclone`/`gpg` (optional, cloud backup) |
 | [`pass-menu`](widgets/pass-menu/pass-menu) | `ui` | - | `linux` | Thin launcher UI for `desklet secrets`: instant password copy, inline generation, deletion, and store sync. | `desklet`, `pass`, launcher (`fuzzel`/`rofi`/`wofi`/`dmenu`), clipboard (`wl-copy`/`xclip`), `notify-send` (optional) |
 | [`pass-otp-menu`](widgets/pass-otp-menu/pass-otp-menu) | `ui` | - | `linux` | Thin launcher UI for `desklet otp`: isolated 2FA menu, anti-expiry copy, setup, deletion, and store sync. | `desklet`, `pass`, `pass-otp`, launcher, clipboard (`wl-copy`/`xclip`/`xsel`), `notify-send` (optional) |
 <!-- widgets:end -->
@@ -22,7 +22,7 @@ cd desklets
 ./install.sh
 ```
 
-`./install.sh` symlinks `desklet`, its short alias `dkl`, and all Linux-supported widgets into `~/.local/bin` (make sure `~/.local/bin` is in your `$PATH`). Symlinks are used exclusively so this repository remains the single source of truth.
+`./install.sh` symlinks `desklet`, the standalone short commands (`dpass`, `dotp`, `dstore`), and all Linux-supported widgets into `~/.local/bin` (make sure `~/.local/bin` is in your `$PATH`). Symlinks are used exclusively so this repository remains the single source of truth.
 
 ### Installer options
 
@@ -33,31 +33,31 @@ cd desklets
 ./install.sh --uninstall            # Remove installed symlinks (including aliases)
 ```
 
-## CLI Overview (`desklet` / `dkl`)
+## CLI Overview (`desklet` & Short Commands)
 
-Follows a resource-oriented `GROUP COMMAND [POSITIONAL ...] [--flag=VALUE ...]` convention:
+Follows a resource-oriented `desklet GROUP COMMAND` convention, with standalone BusyBox-style short commands (`dpass` -> `desklet secrets`, `dotp` -> `desklet otp`, `dstore` -> `desklet store`):
 
 ```bash
-# Secrets (standard passwords)
+# Secrets (canonical: desklet secrets | short: dpass)
 desklet secrets list [--all]
-dkl secrets create github/work --length=24 --copy
-dkl secrets copy github/work --ttl=30
-dkl secrets delete github/work
+dpass create github/work --length=24 --copy
+dpass copy github/work --ttl=30
+dpass delete github/work
 
-# 2FA (TOTP via pass-otp)
-dkl otp list
-dkl otp create github --secret-file=-          # reads otpauth:// URI or Base32 from stdin
-dkl otp code github --copy --min-ttl=5          # waits for next window if <5s left
-dkl otp delete github
+# 2FA (canonical: desklet otp | short: dotp)
+dotp list
+dotp create github --secret-file=-              # reads otpauth:// URI or Base32 from stdin
+dotp code github --copy --min-ttl=5             # waits for next window if <5s left
+dotp delete github
 
-# Store inspection, multi-remote Git sync & encrypted rclone backup
-dkl store describe
-dkl store sync --remote=origin --mirrors=gitlab
-dkl store backup --backup-remote=gdrive:backups/pass
-dkl store restore ~/.password-store --backup-remote=gdrive:backups/pass
+# Store sync & backup (canonical: desklet store | short: dstore)
+dstore describe
+dstore sync --remote=origin --mirrors=gitlab
+dstore backup --backup-remote=gdrive:backups/pass
+dstore restore ~/.password-store --backup-remote=gdrive:backups/pass
 ```
 
-Run `desklet --help`, `desklet GROUP --help`, or `desklet GROUP COMMAND --help` for full flag documentation.
+Run `desklet --help`, `dpass --help`, `dotp --help`, or `dstore --help` for full flag documentation.
 
 ## Configuration
 

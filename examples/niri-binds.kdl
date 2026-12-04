@@ -1,6 +1,6 @@
 // Example Niri keybindings for desklets
 // Add inside your `binds { ... }` block in ~/.config/niri/config.kdl
-// (Underlying CLI can also be invoked in terminals via `desklet` or `dkl`.)
+// (Underlying CLI can also be invoked directly via `dpass`, `dotp`, `dstore`, or `desklet`.)
 
 binds {
     // Password manager menu (`desklet secrets`)

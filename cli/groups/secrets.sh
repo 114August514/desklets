@@ -99,9 +99,14 @@ EOF
 secrets_cmd_list() {
   local cmd_path="${DESKLET_PROG} list"
   local prefix="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
-  local exclude_prefix="${DESKLETS_PASS_EXCLUDE_PREFIX:-2fa/}"
+  prefix="${prefix%/}"
+  local otp_sub="${DESKLETS_OTP_SUBDIR-2fa}"
+  otp_sub="${otp_sub#/}"
+  otp_sub="${otp_sub%/}"
+  local default_exclude="${otp_sub:+${otp_sub}/}"
+  local exclude_prefix="${DESKLETS_PASS_EXCLUDE_PREFIX-${default_exclude}}"
   local show_all=0
-  local file rel
+  local rel
 
   while (( $# > 0 )); do
     case "$1" in
@@ -118,14 +123,13 @@ secrets_cmd_list() {
 
   [[ -d "${prefix}" ]] || return 0
 
-  while IFS= read -r -d '' file; do
-    rel="${file#"${prefix}"/}"
+  while IFS= read -r -d '' rel; do
     rel="${rel%.gpg}"
     if (( show_all == 0 )) && [[ -n "${exclude_prefix}" && "${rel}" == "${exclude_prefix}"* ]]; then
       continue
     fi
     printf '%s\n' "${rel}"
-  done < <(find "${prefix}" -type f -name '*.gpg' -print0 | LC_ALL=C sort -z)
+  done < <(find -H "${prefix}" -type f -name '*.gpg' -printf '%P\0' | LC_ALL=C sort -z)
 }
 
 secrets_cmd_create() {
@@ -176,12 +180,19 @@ secrets_cmd_create() {
     esac
   done
 
+  prefix="${prefix%/}"
+  name="${name%/}"
   if [[ -z "${name}" ]]; then
     desklets_usage_err "${cmd_path}" "NAME is required. Run '${cmd_path} --help' for usage."
     return 2
   fi
   if [[ ! "${length}" =~ ^[1-9][0-9]*$ ]]; then
     desklets_usage_err "${cmd_path}" "invalid --length '${length}'. Provide a positive integer."
+    return 2
+  fi
+  if (( copy_clip == 1 )) && [[ ! "${DESKLETS_CLIP_TTL}" =~ ^[0-9]+$ ]]; then
+    desklets_usage_err "${cmd_path}" \
+      "invalid DESKLETS_CLIP_TTL '${DESKLETS_CLIP_TTL}'. Provide a non-negative integer in seconds."
     return 2
   fi
 
@@ -198,10 +209,11 @@ secrets_cmd_create() {
 
   local gen_flags=()
   local err_out=""
+  local clip_ttl=$((10#${DESKLETS_CLIP_TTL}))
   (( copy_clip == 1 )) && gen_flags+=(-c)
   (( overwrite == 1 )) && gen_flags+=(-f)
 
-  if ! err_out="$(PASSWORD_STORE_CLIP_TIME="${DESKLETS_CLIP_TTL}" pass generate "${gen_flags[@]}" "${name}" "${length}" 2>&1 >/dev/null)"; then
+  if ! err_out="$(PASSWORD_STORE_CLIP_TIME="${clip_ttl}" pass generate "${gen_flags[@]}" "${name}" "${length}" 2>&1 >/dev/null)"; then
     desklets_cmd_err "${cmd_path}" \
       "${err_out:-could not generate password for '${name}'. Verify your GPG store is initialized.}"
     return 1
@@ -250,6 +262,9 @@ secrets_cmd_copy() {
     esac
   done
 
+  local prefix="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  prefix="${prefix%/}"
+  name="${name%/}"
   if [[ -z "${name}" ]]; then
     desklets_usage_err "${cmd_path}" "NAME is required. Run '${cmd_path} --help' for usage."
     return 2
@@ -258,6 +273,13 @@ secrets_cmd_copy() {
     desklets_usage_err "${cmd_path}" \
       "invalid --ttl '${ttl}'. Provide a non-negative integer in seconds."
     return 2
+  fi
+  ttl=$((10#${ttl}))
+
+  if [[ ! -f "${prefix}/${name}.gpg" ]]; then
+    desklets_cmd_err "${cmd_path}" \
+      "entry '${name}' does not exist. Run '${DESKLET_PROG} list' to inspect available entries."
+    return 1
   fi
 
   desklets_cli_require "${cmd_path}" pass || return 1
@@ -312,9 +334,18 @@ secrets_cmd_delete() {
     esac
   done
 
+  local prefix="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  prefix="${prefix%/}"
+  name="${name%/}"
   if [[ -z "${name}" ]]; then
     desklets_usage_err "${cmd_path}" "NAME is required. Run '${cmd_path} --help' for usage."
     return 2
+  fi
+
+  if [[ ! -f "${prefix}/${name}.gpg" ]]; then
+    desklets_cmd_err "${cmd_path}" \
+      "entry '${name}' does not exist. Run '${DESKLET_PROG} list' to inspect available entries."
+    return 1
   fi
 
   desklets_cli_require "${cmd_path}" pass || return 1

@@ -4,7 +4,7 @@
 # --- 1. Helpers ---
 
 otp_subdir() {
-  local sub="${DESKLETS_OTP_SUBDIR:-2fa}"
+  local sub="${DESKLETS_OTP_SUBDIR-2fa}"
   sub="${sub#/}"
   sub="${sub%/}"
   printf '%s' "${sub}"
@@ -12,6 +12,7 @@ otp_subdir() {
 
 otp_dir() {
   local store_dir="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  store_dir="${store_dir%/}"
   local sub
   sub="$(otp_subdir)"
   printf '%s' "${store_dir}${sub:+/${sub}}"
@@ -20,6 +21,7 @@ otp_dir() {
 otp_full_path() {
   local name="$1"
   local sub
+  name="${name%/}"
   sub="$(otp_subdir)"
   if [[ -n "${sub}" ]]; then
     name="${name#"${sub}/"}"
@@ -141,11 +143,10 @@ otp_cmd_list() {
   dir="$(otp_dir)"
   [[ -d "${dir}" ]] || return 0
 
-  while IFS= read -r -d '' file; do
-    rel="${file#"${dir}"/}"
+  while IFS= read -r -d '' rel; do
     rel="${rel%.gpg}"
     printf '%s\n' "${rel}"
-  done < <(find "${dir}" -type f -name '*.gpg' -print0 | LC_ALL=C sort -z)
+  done < <(find -H "${dir}" -type f -name '*.gpg' -printf '%P\0' | LC_ALL=C sort -z)
 }
 
 otp_cmd_create() {
@@ -199,9 +200,11 @@ otp_cmd_create() {
   fi
 
   local sub short_name full_target
+  store_dir="${store_dir%/}"
   sub="$(otp_subdir)"
-  short_name="${name}"
+  short_name="${name%/}"
   [[ -n "${sub}" ]] && short_name="${short_name#"${sub}/"}"
+  short_name="${short_name%/}"
   if [[ -z "${short_name}" ]]; then
     desklets_usage_err "${cmd_path}" "NAME is required. Run '${cmd_path} --help' for usage."
     return 2
@@ -236,18 +239,18 @@ otp_cmd_create() {
     return 1
   fi
 
-  local err_out=""
+  # Never forward pass-otp parser errors because they echo the submitted URI/secret.
   if [[ "${secret}" == otpauth://* ]]; then
-    if ! err_out="$(pass otp insert -f "${full_target}" <<< "${secret}" 2>&1 >/dev/null)"; then
+    if ! pass otp insert -f "${full_target}" <<< "${secret}" >/dev/null 2>&1; then
       desklets_cmd_err "${cmd_path}" \
-        "${err_out:-could not store otpauth:// URI for '${short_name}'. Verify the URI format.}"
+        "could not store otpauth:// URI for '${short_name}'. Verify the URI syntax and GPG keyring."
       return 1
     fi
   else
     secret="${secret//[[:space:]]/}"
-    if ! err_out="$(pass otp insert -f -s -i "${short_name}" "${full_target}" <<< "${secret}" 2>&1 >/dev/null)"; then
+    if ! pass otp insert -f -s -i "${short_name}" "${full_target}" <<< "${secret}" >/dev/null 2>&1; then
       desklets_cmd_err "${cmd_path}" \
-        "${err_out:-could not store Base32 secret for '${short_name}'. Verify the secret format.}"
+        "could not store Base32 secret for '${short_name}'. Verify the secret is valid Base32 and GPG keyring is unlocked."
       return 1
     fi
   fi
@@ -313,6 +316,8 @@ otp_cmd_code() {
       "--min-ttl and --ttl must be non-negative integers in seconds."
     return 2
   fi
+  min_ttl=$((10#${min_ttl}))
+  ttl=$((10#${ttl}))
   if [[ "${format}" != "value" && "${format}" != "tsv" ]]; then
     desklets_usage_err "${cmd_path}" \
       "unsupported --format '${format}'. Use 'value' or 'tsv'."
@@ -391,15 +396,24 @@ otp_cmd_delete() {
     esac
   done
 
+  local store_dir="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  store_dir="${store_dir%/}"
+  name="${name%/}"
   if [[ -z "${name}" ]]; then
     desklets_usage_err "${cmd_path}" "NAME is required. Run '${cmd_path} --help' for usage."
     return 2
   fi
 
-  desklets_cli_require "${cmd_path}" pass || return 1
-
   local full_target err_out=""
   full_target="$(otp_full_path "${name}")"
+  if [[ ! -f "${store_dir}/${full_target}.gpg" ]]; then
+    desklets_cmd_err "${cmd_path}" \
+      "2FA entry '${name}' does not exist. Run '${DESKLET_PROG} list' to inspect available entries."
+    return 1
+  fi
+
+  desklets_cli_require "${cmd_path}" pass || return 1
+
   if ! err_out="$(pass rm -f "${full_target}" 2>&1 >/dev/null)"; then
     desklets_cmd_err "${cmd_path}" \
       "${err_out:-could not delete 2FA entry '${name}'. Verify the entry exists.}"

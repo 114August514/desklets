@@ -94,9 +94,11 @@ handle_create() {
 #   0 on success or cancellation, 1 on deletion failure.
 #######################################
 handle_delete() {
-  local del_target target_item err
+  local del_target target_item err del_input
 
-  del_target="$(printf '%s\n' "$@" | desklets_menu "${PROMPT_DEL}" "Select a password to delete..." "${TITLE}")"
+  printf -v del_input '%s\n' "$@"
+  del_input="${del_input%$'\n'}"
+  del_target="$(desklets_menu "${PROMPT_DEL}" "Select a password to delete..." "${TITLE}" <<< "${del_input}")"
   [[ -z "${del_target}" ]] && return 0
 
   target_item="$(desklets_strip_item "${ICON_KEY}" "${del_target}")"
@@ -123,7 +125,7 @@ handle_delete() {
 main() {
   desklets_detect_launcher "${TITLE}" >/dev/null
 
-  local raw_passwords passwords menu_items chosen item err
+  local raw_passwords passwords menu_items menu_text chosen item err
   mapfile -t raw_passwords < <("${DESKLET_BIN}" secrets list)
   passwords=()
   for item in "${raw_passwords[@]}"; do
@@ -134,7 +136,9 @@ main() {
   [[ -d "${STORE_DIR}/.git" ]] && menu_items+=("${SYNC_ACTION}")
   (( ${#passwords[@]} > 0 )) && menu_items+=("${DEL_ACTION}" "${passwords[@]}")
 
-  chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "${PROMPT_KEY}" "Search passwords..." "${TITLE}")"
+  printf -v menu_text '%s\n' "${menu_items[@]}"
+  menu_text="${menu_text%$'\n'}"
+  chosen="$(desklets_menu "${PROMPT_KEY}" "Search passwords..." "${TITLE}" <<< "${menu_text}")"
   [[ -z "${chosen}" ]] && return 0
 
   if [[ -d "${STORE_DIR}/.git" && "${chosen}" == "${SYNC_ACTION}" ]]; then

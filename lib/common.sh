@@ -365,27 +365,37 @@ desklets_copy() {
 
   tool="$(desklets_clipboard_tool "${cmd_path}")" || return 1
 
+  if [[ "${ttl}" =~ ^[0-9]+$ ]]; then
+    ttl=$((10#${ttl}))
+  else
+    ttl=0
+  fi
+
   case "${tool}" in
     wl-copy)
-      printf '%s' "${text}" | wl-copy
-      if [[ "${ttl}" =~ ^[0-9]+$ ]] && (( ttl > 0 )); then
+      if ! printf '%s' "${text}" | wl-copy; then
+        desklets_cmd_err "${cmd_path}" \
+          "could not write to Wayland clipboard via wl-copy. Verify WAYLAND_DISPLAY is active."
+        return 1
+      fi
+      if (( ttl > 0 )) && command -v wl-paste >/dev/null 2>&1; then
         (
           sleep "${ttl}"
-          if command -v wl-paste >/dev/null 2>&1; then
-            local current
-            current="$(wl-paste -n 2>/dev/null || true)"
-            if [[ "${current}" == "${text}" ]]; then
-              wl-copy --clear >/dev/null 2>&1 || true
-            fi
-          else
+          local current
+          current="$(wl-paste -n 2>/dev/null || true)"
+          if [[ "${current}" == "${text}" ]]; then
             wl-copy --clear >/dev/null 2>&1 || true
           fi
         ) </dev/null >/dev/null 2>&1 &
       fi
       ;;
     xclip)
-      printf '%s' "${text}" | xclip -selection clipboard
-      if [[ "${ttl}" =~ ^[0-9]+$ ]] && (( ttl > 0 )); then
+      if ! printf '%s' "${text}" | xclip -selection clipboard; then
+        desklets_cmd_err "${cmd_path}" \
+          "could not write to X11 clipboard via xclip. Verify DISPLAY is active."
+        return 1
+      fi
+      if (( ttl > 0 )); then
         (
           sleep "${ttl}"
           local current
@@ -397,8 +407,12 @@ desklets_copy() {
       fi
       ;;
     xsel)
-      printf '%s' "${text}" | xsel --clipboard --input
-      if [[ "${ttl}" =~ ^[0-9]+$ ]] && (( ttl > 0 )); then
+      if ! printf '%s' "${text}" | xsel --clipboard --input; then
+        desklets_cmd_err "${cmd_path}" \
+          "could not write to X11 clipboard via xsel. Verify DISPLAY is active."
+        return 1
+      fi
+      if (( ttl > 0 )); then
         (
           sleep "${ttl}"
           local current
@@ -490,9 +504,10 @@ desklets_confirm() {
   local title="$1"
   local placeholder="$2"
   local confirm_label="$3"
-  local choice
+  local confirm_input choice
 
-  choice="$(printf 'Cancel\n%s\n' "${confirm_label}" | desklets_menu "Confirm? " "${placeholder}" "${title}")"
+  printf -v confirm_input 'Cancel\n%s' "${confirm_label}"
+  choice="$(desklets_menu "Confirm? " "${placeholder}" "${title}" <<< "${confirm_input}")"
   [[ "${choice}" == "${confirm_label}" ]]
 }
 

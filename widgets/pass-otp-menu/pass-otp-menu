@@ -126,9 +126,11 @@ handle_create() {
 #   0 on success or cancellation, 1 on failure.
 #######################################
 handle_delete() {
-  local del_target target_item err
+  local del_target target_item err del_input
 
-  del_target="$(printf '%s\n' "$@" | desklets_menu "${PROMPT_DEL}" "Select a 2FA account to delete..." "${TITLE}")"
+  printf -v del_input '%s\n' "$@"
+  del_input="${del_input%$'\n'}"
+  del_target="$(desklets_menu "${PROMPT_DEL}" "Select a 2FA account to delete..." "${TITLE}" <<< "${del_input}")"
   [[ -z "${del_target}" ]] && return 0
 
   target_item="$(desklets_strip_item "${ICON_CLOCK}" "${del_target}")"
@@ -155,7 +157,7 @@ handle_delete() {
 main() {
   desklets_detect_launcher "${TITLE}" >/dev/null
 
-  local raw_entries entries menu_items chosen item
+  local raw_entries entries menu_items menu_text chosen item
   mapfile -t raw_entries < <("${DESKLET_BIN}" otp list)
   entries=()
   for item in "${raw_entries[@]}"; do
@@ -166,7 +168,9 @@ main() {
   [[ -d "${STORE_DIR}/.git" ]] && menu_items+=("${SYNC_ACTION}")
   (( ${#entries[@]} > 0 )) && menu_items+=("${DEL_ACTION}" "${entries[@]}")
 
-  chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "${PROMPT_CLOCK}" "Search 2FA accounts..." "${TITLE}")"
+  printf -v menu_text '%s\n' "${menu_items[@]}"
+  menu_text="${menu_text%$'\n'}"
+  chosen="$(desklets_menu "${PROMPT_CLOCK}" "Search 2FA accounts..." "${TITLE}" <<< "${menu_text}")"
   [[ -z "${chosen}" ]] && return 0
 
   if [[ -d "${STORE_DIR}/.git" && "${chosen}" == "${SYNC_ACTION}" ]]; then

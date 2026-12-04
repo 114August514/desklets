@@ -14,6 +14,9 @@ TMP_ROOT="$(mktemp -d)"
 readonly TMP_ROOT
 trap 'rm -rf -- "${TMP_ROOT}"' EXIT
 
+export XDG_RUNTIME_DIR="${TMP_ROOT}/run"
+mkdir -p "${XDG_RUNTIME_DIR}"
+
 assert_eq() {
   local actual="$1"
   local expected="$2"
@@ -52,8 +55,11 @@ main() {
     "${REPO_DIR}/widgets/pass-otp-menu/pass-otp-menu"
   )
 
-  # 1. Syntax & Google Shell Style static checks
-  bash -n "${shell_files[@]}"
+  # 1. Per-file syntax & Google Shell Style static checks
+  local sf
+  for sf in "${shell_files[@]}"; do
+    bash -n "${sf}"
+  done
   if grep -En '^[[:space:]]*(readonly|local)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*="\$\(' "${shell_files[@]}"; then
     printf 'FAIL [style]: found readonly/local combined with command substitution\n' >&2
     exit 1
@@ -104,42 +110,75 @@ main() {
   assert_rc 2 "dotp unknown cmd" "${bin_test}/dotp" nope
   assert_rc 2 "dstore unknown cmd" "${bin_test}/dstore" nope
 
-  # 4. Flag parsing & multicall equivalence (dpass/dotp vs desklet)
-  local store_plain="${TMP_ROOT}/plain-store"
-  mkdir -p "${store_plain}/2fa" "${store_plain}/work"
-  touch "${store_plain}/alpha.gpg" "${store_plain}/work/ssh.gpg" \
-    "${store_plain}/2fa/github.gpg" "${store_plain}/2fa/aws.gpg"
+  # Collision protection: refuse to overwrite or delete non-desklets files
+  local collision_bin="${TMP_ROOT}/collision-bin"
+  mkdir -p "${collision_bin}"
+  printf '#!/bin/sh\necho keep\n' > "${collision_bin}/dpass"
+  chmod +x "${collision_bin}/dpass"
+  assert_rc 1 "install refuses non-symlink collision" "${REPO_DIR}/install.sh" --dir "${collision_bin}" desklet
+  test -f "${collision_bin}/dpass"
+  test ! -L "${collision_bin}/dpass"
+  "${REPO_DIR}/install.sh" --dir "${collision_bin}" --uninstall >/dev/null 2>&1 || true
+  test -f "${collision_bin}/dpass"
 
-  local out_default out_all out_rightmost out_otp
+  # 4. Flag parsing, trailing slash, symlink root, exclude prefix, and directory rejection
+  local store_plain="${TMP_ROOT}/plain-store"
+  local store_link="${TMP_ROOT}/plain-link"
+  mkdir -p "${store_plain}/2fa" "${store_plain}/work" "${store_plain}/tokens"
+  touch "${store_plain}/alpha.gpg" "${store_plain}/work/ssh.gpg" \
+    "${store_plain}/2fa/github.gpg" "${store_plain}/2fa/aws.gpg" \
+    "${store_plain}/tokens/cloud.gpg"
+  ln -s "${store_plain}" "${store_link}"
+
+  local out_default out_slash out_link out_all out_empty_excl out_tokens_excl out_rightmost out_otp
   out_default="$(PASSWORD_STORE_DIR="${store_plain}" "${DESKLET}" secrets list)"
-  assert_eq "${out_default}" $'alpha\nwork/ssh' "secrets list default excludes 2fa"
+  assert_eq "${out_default}" $'alpha\ntokens/cloud\nwork/ssh' "secrets list default excludes 2fa"
   assert_eq "$(PASSWORD_STORE_DIR="${store_plain}" "${bin_test}/dpass" list)" \
     "${out_default}" "dpass list matches desklet secrets list"
 
+  out_slash="$(PASSWORD_STORE_DIR="${store_plain}/" "${bin_test}/dpass" list)"
+  assert_eq "${out_slash}" "${out_default}" "trailing slash store path produces clean relative names"
+
+  out_link="$(PASSWORD_STORE_DIR="${store_link}" "${bin_test}/dpass" list)"
+  assert_eq "${out_link}" "${out_default}" "symlinked store root lists entries"
+
   out_all="$(PASSWORD_STORE_DIR="${store_plain}" "${DESKLET}" secrets list --all)"
-  assert_eq "${out_all}" $'2fa/aws\n2fa/github\nalpha\nwork/ssh' "secrets list --all"
+  assert_eq "${out_all}" $'2fa/aws\n2fa/github\nalpha\ntokens/cloud\nwork/ssh' "secrets list --all"
+
+  out_empty_excl="$(PASSWORD_STORE_DIR="${store_plain}" DESKLETS_PASS_EXCLUDE_PREFIX="" "${bin_test}/dpass" list)"
+  assert_eq "${out_empty_excl}" "${out_all}" "explicit empty DESKLETS_PASS_EXCLUDE_PREFIX shows all"
+
+  out_tokens_excl="$(PASSWORD_STORE_DIR="${store_plain}" DESKLETS_OTP_SUBDIR="tokens" "${bin_test}/dpass" list)"
+  assert_eq "${out_tokens_excl}" $'2fa/aws\n2fa/github\nalpha\nwork/ssh' "DESKLETS_OTP_SUBDIR=tokens auto-excludes tokens/"
 
   out_rightmost="$(PASSWORD_STORE_DIR="${store_plain}" "${bin_test}/dpass" list --all --no-all)"
-  assert_eq "${out_rightmost}" $'alpha\nwork/ssh' "dpass list rightmost --no-all wins"
+  assert_eq "${out_rightmost}" "${out_default}" "dpass list rightmost --no-all wins"
 
   out_otp="$(PASSWORD_STORE_DIR="${store_plain}" "${DESKLET}" otp list)"
   assert_eq "${out_otp}" $'aws\ngithub' "otp list"
-  assert_eq "$(PASSWORD_STORE_DIR="${store_plain}" "${bin_test}/dotp" list)" \
-    "${out_otp}" "dotp list matches desklet otp list"
+  assert_eq "$(PASSWORD_STORE_DIR="${store_plain}/" "${bin_test}/dotp" list)" \
+    "${out_otp}" "dotp list with trailing slash matches desklet otp list"
 
-  # 5. Actionable Google-style error diagnostics on unconfigured Git store
-  local err_rc=0 err_text
+  # Directory name must fail copy and delete instead of succeeding silently
+  assert_rc 1 "dpass copy rejects directory name" env PASSWORD_STORE_DIR="${store_plain}" "${bin_test}/dpass" copy work
+  assert_rc 1 "dpass delete rejects directory name" env PASSWORD_STORE_DIR="${store_plain}" "${bin_test}/dpass" delete work
+
+  # 5. Actionable Google-style error diagnostics + bare rclone remote formatting
+  local err_rc=0 err_text bare_desc
   err_text="$(PASSWORD_STORE_DIR="${store_plain}" "${bin_test}/dstore" sync 2>&1 >/dev/null)" || err_rc=$?
   assert_eq "${err_rc}" "1" "dstore sync on non-git exits 1"
   grep -Fq "dstore sync:" <<< "${err_text}"
   grep -Fq "pass git init" <<< "${err_text}"
 
+  bare_desc="$(PASSWORD_STORE_DIR="${store_plain}" "${bin_test}/dstore" describe --backup-remote=ustcpan:)"
+  grep -Fq "backup:  ustcpan:password-store.bundle.gpg" <<< "${bare_desc}"
+
   # 6. Store describe, multi-mirror Git sync, mobile pull-rebase, rclone backup & restore via dstore
   local cloud_dir="${TMP_ROOT}/cloud"
   local store_git="${TMP_ROOT}/git-store"
   mkdir -p "${cloud_dir}"
-  git init --bare "${TMP_ROOT}/origin.git" >/dev/null
-  git init --bare "${TMP_ROOT}/gitlab.git" >/dev/null
+  git init --bare --initial-branch=main "${TMP_ROOT}/origin.git" >/dev/null
+  git init --bare --initial-branch=main "${TMP_ROOT}/gitlab.git" >/dev/null
 
   git init -b main "${store_git}" >/dev/null
   git -C "${store_git}" config user.name "Test"
@@ -180,24 +219,40 @@ main() {
   "${bin_test}/dstore" restore "${restored_dir}" --backup-remote="${cloud_dir}" --no-encrypt >/dev/null
   test -f "${restored_dir}/hello.txt"
   test -f "${restored_dir}/from-mobile.txt"
+  assert_rc 2 "restored repo removes stale temp origin" git -C "${restored_dir}" remote get-url origin
 
   local quiet_out
   quiet_out="$(PASSWORD_STORE_DIR="${store_plain}" "${bin_test}/dstore" sync --quiet)"
   assert_eq "${quiet_out}" "" "dstore sync --quiet no-op on non-git"
 
-  # 7. Thin UI launcher cancel-exit smoke tests (non-git and git stores)
+  # 7. Clipboard failure propagation & large-list launcher Esc SIGPIPE regression
   local stub_bin="${TMP_ROOT}/stub"
-  mkdir -p "${stub_bin}"
+  local large_store="${TMP_ROOT}/large-store"
+  mkdir -p "${stub_bin}" "${large_store}"
   cat > "${stub_bin}/fuzzel" <<'EOF'
 #!/usr/bin/env bash
 exit 1
 EOF
-  chmod +x "${stub_bin}/fuzzel"
+  cat > "${stub_bin}/wl-copy" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+  chmod +x "${stub_bin}/fuzzel" "${stub_bin}/wl-copy"
+
+  local i
+  for i in $(seq -w 1 500); do
+    touch "${large_store}/site-${i}.gpg"
+  done
 
   PATH="${stub_bin}:${PATH}" PASSWORD_STORE_DIR="${store_plain}" DESKLETS_NOTIFY=0 "${bin_test}/pass-menu"
   PATH="${stub_bin}:${PATH}" PASSWORD_STORE_DIR="${store_plain}" DESKLETS_NOTIFY=0 "${bin_test}/pass-otp-menu"
   PATH="${stub_bin}:${PATH}" PASSWORD_STORE_DIR="${store_git}" DESKLETS_NOTIFY=0 "${bin_test}/pass-menu"
   PATH="${stub_bin}:${PATH}" PASSWORD_STORE_DIR="${store_git}" DESKLETS_NOTIFY=0 "${bin_test}/pass-otp-menu"
+  PATH="${stub_bin}:${PATH}" PASSWORD_STORE_DIR="${large_store}" DESKLETS_NOTIFY=0 "${bin_test}/pass-menu"
+
+  assert_rc 1 "desklets_copy propagates wl-copy failure" bash -c \
+    'PATH="$1" WAYLAND_DISPLAY=wayland-1 source "$2" && desklets_copy "secret" 0 "test"' \
+    _ "${stub_bin}:${PATH}" "${REPO_DIR}/lib/common.sh"
 
   # 8. Uninstall removes all 6 symlinks cleanly
   "${REPO_DIR}/install.sh" --dir "${bin_test}" --uninstall >/dev/null

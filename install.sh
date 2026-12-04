@@ -81,6 +81,16 @@ supports_platform() {
   return 1
 }
 
+is_owned_symlink() {
+  local path="$1"
+  local target resolved
+
+  [[ -L "${path}" ]] || return 1
+  target="$(readlink "${path}" 2>/dev/null || true)"
+  resolved="$(readlink -f "${path}" 2>/dev/null || true)"
+  [[ "${target}" == "${REPO_DIR}/"* || "${resolved}" == "${REPO_DIR}/"* ]]
+}
+
 main() {
   local bin_dir="${DEFAULT_BIN_DIR}"
   local action="install"
@@ -173,9 +183,11 @@ main() {
       read_conf "${conf}"
       while IFS= read -r link_name; do
         dest="${bin_dir}/${link_name}"
-        if [[ -L "${dest}" || -f "${dest}" ]]; then
+        if is_owned_symlink "${dest}"; then
           rm -f "${dest}"
           printf 'Removed %s\n' "${dest}"
+        elif [[ -L "${dest}" || -e "${dest}" ]]; then
+          printf 'Skipped non-desklets path: %s\n' "${dest}" >&2
         else
           printf 'Not installed: %s\n' "${dest}"
         fi
@@ -204,7 +216,16 @@ main() {
 
     while IFS= read -r link_name; do
       dest="${bin_dir}/${link_name}"
-      ln -sfn "${src}" "${dest}"
+      if [[ -L "${dest}" ]]; then
+        if ! is_owned_symlink "${dest}"; then
+          printf 'install.sh: refusing to overwrite unrelated symlink: %s\n' "${dest}" >&2
+          return 1
+        fi
+      elif [[ -e "${dest}" ]]; then
+        printf 'install.sh: refusing to overwrite existing non-symlink path: %s\n' "${dest}" >&2
+        return 1
+      fi
+      ln -sTf "${src}" "${dest}"
       printf 'Linked %s -> %s\n' "${dest}" "${src}"
     done < <(printf '%s\n' "${_name}"; split_csv "${_aliases}")
   done

@@ -19,13 +19,30 @@ store_backup_object_path() {
   local backup_remote="$1"
   local backup_name="$2"
   local encrypt="$3"
-  local base="${backup_remote%/}/${backup_name}"
+  local base
+
+  if [[ "${backup_remote}" == *: ]]; then
+    base="${backup_remote}${backup_name}"
+  else
+    base="${backup_remote%/}/${backup_name}"
+  fi
 
   if [[ "${encrypt}" == "1" ]]; then
     printf '%s.gpg' "${base}"
   else
     printf '%s' "${base}"
   fi
+}
+
+store_lock_file() {
+  local lock_dir
+  if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" && -w "${XDG_RUNTIME_DIR}" ]]; then
+    lock_dir="${XDG_RUNTIME_DIR}"
+  else
+    lock_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/desklets"
+    mkdir -p "${lock_dir}"
+  fi
+  printf '%s/desklets-pass-sync.lock' "${lock_dir}"
 }
 
 #######################################
@@ -67,7 +84,10 @@ store_run_backup() {
   fi
 
   local tmp_dir bundle payload dest rc=0
-  tmp_dir="$(mktemp -d)"
+  if ! tmp_dir="$(mktemp -d)"; then
+    desklets_cmd_err "${cmd_path}" "could not create temporary directory."
+    return 1
+  fi
 
   bundle="${tmp_dir}/store.bundle"
   if ! git -C "${store_dir}" bundle create "${bundle}" --all >/dev/null 2>&1; then
@@ -301,17 +321,7 @@ store_cmd_sync() {
 
   desklets_cli_require "${cmd_path}" git flock || return 1
 
-  local lock_file="${XDG_RUNTIME_DIR}/desklets-pass-sync.lock"
-  local sync_lock_fd
-  exec {sync_lock_fd}>"${lock_file}"
-  if ! flock -n "${sync_lock_fd}"; then
-    exec {sync_lock_fd}>&-
-    (( quiet == 1 )) || printf 'Sync already in progress\n'
-    return 0
-  fi
-
   if [[ ! -d "${store_dir}/.git" ]]; then
-    exec {sync_lock_fd}>&-
     (( quiet == 1 )) && return 0
     desklets_cmd_err "${cmd_path}" \
       "'${store_dir}' is not a Git repository. Run 'pass git init' to initialize it."
@@ -319,11 +329,19 @@ store_cmd_sync() {
   fi
 
   if ! git -C "${store_dir}" remote get-url "${remote}" >/dev/null 2>&1; then
-    exec {sync_lock_fd}>&-
     (( quiet == 1 )) && return 0
     desklets_cmd_err "${cmd_path}" \
       "Git remote '${remote}' is not configured. Run 'pass git remote add ${remote} <url>'."
     return 1
+  fi
+
+  local lock_file sync_lock_fd
+  lock_file="$(store_lock_file)"
+  exec {sync_lock_fd}>"${lock_file}"
+  if ! flock -n "${sync_lock_fd}"; then
+    exec {sync_lock_fd}>&-
+    (( quiet == 1 )) || printf 'Sync already in progress\n'
+    return 0
   fi
 
   export GIT_TERMINAL_PROMPT=0
@@ -432,13 +450,14 @@ store_cmd_backup() {
 
   desklets_cli_require "${cmd_path}" git flock || return 1
 
-  local lock_file="${XDG_RUNTIME_DIR}/desklets-pass-sync.lock"
-  local sync_lock_fd
+  local lock_file sync_lock_fd
+  lock_file="$(store_lock_file)"
   exec {sync_lock_fd}>"${lock_file}"
-  if ! flock -n "${sync_lock_fd}"; then
+  if ! flock -w 15 "${sync_lock_fd}"; then
     exec {sync_lock_fd}>&-
-    (( quiet == 1 )) || printf 'Sync already in progress\n'
-    return 0
+    desklets_cmd_err "${cmd_path}" \
+      "another store sync holds the lock. Wait and retry."
+    return 1
   fi
 
   if ! store_run_backup "${cmd_path}" "${store_dir}" "${backup_remote}" "${backup_name}" "${encrypt}"; then
@@ -525,7 +544,10 @@ store_cmd_restore() {
   fi
 
   local tmp_dir src downloaded bundle
-  tmp_dir="$(mktemp -d)"
+  if ! tmp_dir="$(mktemp -d)"; then
+    desklets_cmd_err "${cmd_path}" "could not create temporary directory."
+    return 1
+  fi
 
   src="$(store_backup_object_path "${backup_remote}" "${backup_name}" "${encrypt}")"
   downloaded="${tmp_dir}/downloaded"
@@ -561,6 +583,7 @@ store_cmd_restore() {
       "could not clone repository from backup bundle into '${dest_dir}'."
     return 1
   fi
+  git -C "${dest_dir}" remote remove origin >/dev/null 2>&1 || true
   rm -rf -- "${tmp_dir}"
 
   (( quiet == 1 )) || printf 'Restored store to %s\n' "${dest_dir}"

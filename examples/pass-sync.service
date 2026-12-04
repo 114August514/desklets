@@ -1,5 +1,5 @@
 [Unit]
-Description=Sync pass store via desklets pass-sync
+Description=Sync pass store via desklet store sync
 After=network-online.target
 Wants=network-online.target
 
@@ -9,4 +9,4 @@ Type=oneshot
 # Environment=DESKLETS_PASS_REMOTE=origin
 # Environment=DESKLETS_PASS_MIRRORS=gitlab
 # Environment=DESKLETS_PASS_BACKUP_REMOTE=gdrive:backups/password-store
-ExecStart=%h/.local/bin/pass-sync --quiet
+ExecStart=%h/.local/bin/desklet store sync --quiet

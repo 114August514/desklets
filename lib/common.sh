@@ -47,6 +47,27 @@ desklets_die() {
     exit 1
 }
 
+desklets_err() {
+    local message="$1"
+    printf '%s\n' "$message" >&2
+}
+
+desklets_cli_require() {
+    local missing=()
+    local cmd
+
+    for cmd in "$@"; do
+        if ! command -v "$cmd" >/dev/null 2>&1; then
+            missing+=("$cmd")
+        fi
+    done
+
+    if (( ${#missing[@]} > 0 )); then
+        desklets_err "Missing required command(s): ${missing[*]}"
+        exit 1
+    fi
+}
+
 desklets_require() {
     local title="$1"
     shift
@@ -247,11 +268,19 @@ desklets_strip_item() {
     fi
 }
 
-desklets_pass_auto_sync() {
+desklets_trigger_auto_sync() {
     local repo_root="$1"
-    local sync_bin="$repo_root/widgets/pass-sync/pass-sync"
+    local notify_on_error="${2:-0}"
+    local cli_bin="$repo_root/cli/desklet"
 
-    if [[ "$DESKLETS_PASS_AUTO_SYNC" == "1" ]] && [[ -x "$sync_bin" ]]; then
-        "$sync_bin" --quiet </dev/null >/dev/null 2>&1 &
+    if [[ "$DESKLETS_PASS_AUTO_SYNC" == "1" ]] && [[ -x "$cli_bin" ]]; then
+        (
+            local err_msg=""
+            if ! err_msg="$("$cli_bin" store sync --quiet 2>&1 >/dev/null)"; then
+                if [[ "$notify_on_error" == "1" ]]; then
+                    desklets_notify "Pass Sync" "${err_msg:-Auto-sync failed}" "dialog-error"
+                fi
+            fi
+        ) </dev/null >/dev/null 2>&1 &
     fi
 }

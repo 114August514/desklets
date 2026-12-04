@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# desklet (alias: dkl) - Unified resource-oriented CLI for desklets
+
+set -euo pipefail
+
+readonly SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+readonly REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
+readonly COMMON_SH="$REPO_ROOT/lib/common.sh"
+
+if [[ ! -r "$COMMON_SH" ]]; then
+    printf 'desklet: could not locate %s\n' "$COMMON_SH" >&2
+    exit 1
+fi
+
+# shellcheck source=../lib/common.sh
+source "$COMMON_SH"
+
+desklet_usage() {
+    cat <<'EOF'
+Usage: desklet GROUP COMMAND [POSITIONAL ...] [--flag=VALUE ...]
+       dkl     GROUP COMMAND [POSITIONAL ...] [--flag=VALUE ...]
+
+Resource-oriented CLI for desklets (short alias: dkl).
+
+Groups:
+  secrets    Manage standard passwords in $PASSWORD_STORE_DIR
+  otp        Manage 2FA (TOTP) tokens via pass-otp
+  store      Inspect, sync, back up, and restore the password store
+
+Run `desklet GROUP --help` for commands in a group.
+EOF
+}
+
+if (( $# == 0 )); then
+    desklet_usage
+    exit 0
+fi
+
+case "$1" in
+    -h|--help)
+        desklet_usage
+        exit 0
+        ;;
+    secrets)
+        shift
+        # shellcheck source=groups/secrets.sh
+        source "$REPO_ROOT/cli/groups/secrets.sh"
+        group_secrets_main "$@"
+        ;;
+    otp)
+        shift
+        # shellcheck source=groups/otp.sh
+        source "$REPO_ROOT/cli/groups/otp.sh"
+        group_otp_main "$@"
+        ;;
+    store)
+        shift
+        # shellcheck source=groups/store.sh
+        source "$REPO_ROOT/cli/groups/store.sh"
+        group_store_main "$@"
+        ;;
+    *)
+        desklets_err "desklet: unknown group '$1'. Run 'desklet --help' for usage."
+        exit 2
+        ;;
+esac

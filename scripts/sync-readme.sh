@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Generate the Widgets table in README.md from widgets/*/desklet.conf (SSOT).
+# Generate the Components table in README.md from cli/desklet.conf and widgets/*/desklet.conf (SSOT).
 
 set -euo pipefail
 
-REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-README="$REPO_DIR/README.md"
-START_MARKER="<!-- widgets:start -->"
-END_MARKER="<!-- widgets:end -->"
+readonly REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+readonly README="$REPO_DIR/README.md"
+readonly START_MARKER="<!-- widgets:start -->"
+readonly END_MARKER="<!-- widgets:end -->"
 
 mode="update"
 while (( $# > 0 )); do
@@ -19,7 +19,7 @@ while (( $# > 0 )); do
             cat <<'EOF'
 Usage: ./scripts/sync-readme.sh [--check]
 
-Synchronize the Widgets table in README.md from widgets/*/desklet.conf.
+Synchronize the Components table in README.md from desklet.conf manifests.
   --check    Exit 1 if README.md is out of sync without modifying it
 EOF
             exit 0
@@ -35,8 +35,28 @@ done
 grep -Fqx "$START_MARKER" "$README" || { printf 'sync-readme.sh: missing start marker in README.md\n' >&2; exit 1; }
 grep -Fqx "$END_MARKER" "$README" || { printf 'sync-readme.sh: missing end marker in README.md\n' >&2; exit 1; }
 
-mapfile -d '' -t conf_files < <(find "$REPO_DIR/widgets" -mindepth 2 -maxdepth 2 -name 'desklet.conf' -print0 | LC_ALL=C sort -z)
-(( ${#conf_files[@]} > 0 )) || { printf 'sync-readme.sh: no widgets/*/desklet.conf found\n' >&2; exit 1; }
+mapfile -d '' -t conf_files < <(
+    {
+        [[ -f "$REPO_DIR/cli/desklet.conf" ]] && printf '%s\0' "$REPO_DIR/cli/desklet.conf"
+        find "$REPO_DIR/widgets" -mindepth 2 -maxdepth 2 -name 'desklet.conf' -print0 | LC_ALL=C sort -z
+    }
+)
+(( ${#conf_files[@]} > 0 )) || { printf 'sync-readme.sh: no desklet.conf manifests found\n' >&2; exit 1; }
+
+format_csv_tags() {
+    local raw="$1"
+    local out="" item
+    local normalized="${raw//,/ }"
+    for item in $normalized; do
+        [[ -n "$item" ]] || continue
+        if [[ -n "$out" ]]; then
+            out+=", \`$item\`"
+        else
+            out="\`$item\`"
+        fi
+    done
+    printf '%s' "$out"
+}
 
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
@@ -44,17 +64,18 @@ table_file="$tmp_dir/table.md"
 out_file="$tmp_dir/README.md"
 
 {
-    printf '| Widget | Platforms | Description | Dependencies |\n'
-    printf '| :--- | :--- | :--- | :--- |\n'
+    printf '| Component | Layer | Aliases | Platforms | Description | Dependencies |\n'
+    printf '| :--- | :--- | :--- | :--- | :--- | :--- |\n'
 
     for conf in "${conf_files[@]}"; do
-        dir_name="$(basename "$(dirname "$conf")")"
-        name="" platforms="" entry="" summary="" deps=""
+        name="" aliases="" layer="" platforms="" entry="" summary="" deps=""
 
         while IFS='=' read -r key val || [[ -n "$key" ]]; do
             [[ -z "$key" || "$key" == \#* ]] && continue
             case "$key" in
                 name) name="$val" ;;
+                aliases) aliases="$val" ;;
+                layer) layer="$val" ;;
                 platforms) platforms="$val" ;;
                 entry) entry="$val" ;;
                 summary) summary="$val" ;;
@@ -62,12 +83,8 @@ out_file="$tmp_dir/README.md"
             esac
         done < "$conf"
 
-        if [[ -z "$name" || -z "$platforms" || -z "$entry" || -z "$summary" || -z "$deps" ]]; then
+        if [[ -z "$name" || -z "$layer" || -z "$platforms" || -z "$entry" || -z "$summary" || -z "$deps" ]]; then
             printf 'sync-readme.sh: missing required fields in %s\n' "$conf" >&2
-            exit 1
-        fi
-        if [[ "$name" != "$dir_name" ]]; then
-            printf 'sync-readme.sh: name (%s) != dir (%s) in %s\n' "$name" "$dir_name" "$conf" >&2
             exit 1
         fi
         if [[ ! -e "$REPO_DIR/$entry" ]]; then
@@ -75,21 +92,15 @@ out_file="$tmp_dir/README.md"
             exit 1
         fi
 
-        # Format comma-separated platforms as backticked tags
-        IFS=',' read -r -a plat_arr <<< "$platforms"
-        plat_fmt=""
-        for p in "${plat_arr[@]}"; do
-            p="${p#"${p%%[![:space:]]*}"}"
-            p="${p%"${p##*[![:space:]]}"}"
-            [[ -n "$p" ]] || continue
-            if [[ -n "$plat_fmt" ]]; then
-                plat_fmt+=", \`$p\`"
-            else
-                plat_fmt="\`$p\`"
-            fi
-        done
+        plat_fmt="$(format_csv_tags "$platforms")"
+        if [[ -n "$aliases" ]]; then
+            alias_fmt="$(format_csv_tags "$aliases")"
+        else
+            alias_fmt="-"
+        fi
 
-        printf '| [`%s`](%s) | %s | %s | %s |\n' "$name" "$entry" "$plat_fmt" "$summary" "$deps"
+        printf '| [`%s`](%s) | `%s` | %s | %s | %s | %s |\n' \
+            "$name" "$entry" "$layer" "$alias_fmt" "$plat_fmt" "$summary" "$deps"
     done
 } > "$table_file"
 
@@ -114,7 +125,7 @@ if cmp -s "$README" "$out_file"; then
 fi
 
 if [[ "$mode" == "check" ]]; then
-    printf 'README.md widget table is out of sync with widgets/*/desklet.conf. Run ./scripts/sync-readme.sh\n' >&2
+    printf 'README.md component table is out of sync with desklet.conf manifests. Run ./scripts/sync-readme.sh\n' >&2
     exit 1
 fi
 

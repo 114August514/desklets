@@ -1,15 +1,13 @@
 // Example Niri keybindings for desklets
 // Add inside your `binds { ... }` block in ~/.config/niri/config.kdl
+// (Underlying CLI can also be invoked in terminals via `desklet` or `dkl`.)
 
 binds {
-    // Password manager menu (one-hit copy, 45s auto-clear)
+    // Password manager menu (`desklet secrets`)
     Mod+P hotkey-overlay-title="Password Manager: pass-menu" { spawn "pass-menu"; }
 
-    // Dedicated 2FA (TOTP) authenticator menu
+    // Dedicated 2FA (TOTP) authenticator menu (`desklet otp`)
     Super+Alt+P hotkey-overlay-title="2FA Authenticator: pass-otp-menu" { spawn "pass-otp-menu"; }
-
-    // Optional: GTK4 GNOME Authenticator floating window rule
-    // (if you also use GNOME Authenticator alongside pass-menu)
 }
 
 // Example floating window rule for GNOME Authenticator (place outside `binds { ... }`):

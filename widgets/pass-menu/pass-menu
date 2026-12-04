@@ -32,6 +32,7 @@ fi
 ICON_KEY="$(desklets_icon "󰌆" "")"
 ICON_ADD="$(desklets_icon "󱪠" "+")"
 ICON_DEL="$(desklets_icon "" "-")"
+ICON_SYNC="$(desklets_icon "󰑓" "~")"
 
 PROMPT_KEY="$(desklets_icon "󰌆  " "Pass ❯ ")"
 PROMPT_ADD="$(desklets_icon "󱪠  " "New ❯ ")"
@@ -52,8 +53,12 @@ fi
 
 NEW_ACTION="$(desklets_fmt_item "$ICON_ADD" "New password")"
 DEL_ACTION="$(desklets_fmt_item "$ICON_DEL" "Delete password")"
+SYNC_ACTION="$(desklets_fmt_item "$ICON_SYNC" "Sync store")"
 
 menu_items=("$NEW_ACTION")
+if [[ -d "$PREFIX/.git" ]]; then
+    menu_items+=("$SYNC_ACTION")
+fi
 if (( ${#passwords[@]} > 0 )); then
     menu_items+=("$DEL_ACTION" "${passwords[@]}")
 fi
@@ -61,6 +66,12 @@ fi
 # 2. Main search prompt
 chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "$PROMPT_KEY" "Search passwords..." "$TITLE")"
 [[ -z "$chosen" ]] && exit 0
+
+# --- Handle Sync Store ---
+if [[ -d "$PREFIX/.git" && "$chosen" == "$SYNC_ACTION" ]]; then
+    "$REPO_ROOT/widgets/pass-sync/pass-sync"
+    exit $?
+fi
 
 # --- Handle New Password Entry ---
 if [[ "$chosen" == "$NEW_ACTION" ]]; then
@@ -86,6 +97,7 @@ if [[ "$chosen" == "$NEW_ACTION" ]]; then
 
     if PASSWORD_STORE_CLIP_TIME="$DESKLETS_CLIP_TTL" pass generate "${gen_flags[@]}" "$target" "$len" >/dev/null 2>&1; then
         desklets_notify "$TITLE" "Generated & copied: $target (${DESKLETS_CLIP_TTL}s)" "security-high"
+        desklets_pass_auto_sync "$REPO_ROOT"
     else
         desklets_notify "$TITLE" "Failed: Could not generate password" "dialog-error"
         exit 1
@@ -104,6 +116,7 @@ if [[ "$chosen" == "$DEL_ACTION" ]]; then
     if [[ "$confirm" == "Delete permanently: "* ]]; then
         if pass rm -f "$target_item" >/dev/null 2>&1; then
             desklets_notify "$TITLE" "Deleted password: $target_item" "security-low"
+            desklets_pass_auto_sync "$REPO_ROOT"
         else
             desklets_notify "$TITLE" "Failed to delete: $target_item" "dialog-error"
             exit 1

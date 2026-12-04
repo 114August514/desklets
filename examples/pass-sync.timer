@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic pass-sync timer (no resident daemon)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -34,6 +34,7 @@ fi
 ICON_CLOCK="$(desklets_icon "󰥔" "")"
 ICON_ADD="$(desklets_icon "󱪠" "+")"
 ICON_DEL="$(desklets_icon "" "-")"
+ICON_SYNC="$(desklets_icon "󰑓" "~")"
 
 PROMPT_CLOCK="$(desklets_icon "󰥔  " "2FA ❯ ")"
 PROMPT_ADD="$(desklets_icon "󱪠  " "New 2FA ❯ ")"
@@ -51,8 +52,12 @@ fi
 
 NEW_ACTION="$(desklets_fmt_item "$ICON_ADD" "Setup new 2FA")"
 DEL_ACTION="$(desklets_fmt_item "$ICON_DEL" "Delete 2FA")"
+SYNC_ACTION="$(desklets_fmt_item "$ICON_SYNC" "Sync 2FA")"
 
 menu_items=("$NEW_ACTION")
+if [[ -d "$STORE_DIR/.git" ]]; then
+    menu_items+=("$SYNC_ACTION")
+fi
 if (( ${#entries[@]} > 0 )); then
     menu_items+=("$DEL_ACTION" "${entries[@]}")
 fi
@@ -60,6 +65,12 @@ fi
 # 2. Main 2FA selection popup
 chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "$PROMPT_CLOCK" "Search 2FA accounts..." "$TITLE")"
 [[ -z "$chosen" ]] && exit 0
+
+# --- Handle Sync 2FA ---
+if [[ -d "$STORE_DIR/.git" && "$chosen" == "$SYNC_ACTION" ]]; then
+    "$REPO_ROOT/widgets/pass-sync/pass-sync"
+    exit $?
+fi
 
 full_entry_path() {
     local name="$1"
@@ -134,6 +145,7 @@ if [[ "$chosen" == "$NEW_ACTION" ]]; then
 
     if (( insert_ok == 1 )); then
         desklets_notify "$TITLE" "Configured 2FA for: $target" "security-high"
+        desklets_pass_auto_sync "$REPO_ROOT"
         copy_otp_code "$target"
     else
         desklets_notify "$TITLE" "Failed to configure 2FA" "dialog-error"
@@ -154,6 +166,7 @@ if [[ "$chosen" == "$DEL_ACTION" ]]; then
         full_target="$(full_entry_path "$target_item")"
         if pass rm -f "$full_target" >/dev/null 2>&1; then
             desklets_notify "$TITLE" "Deleted 2FA: $target_item" "security-low"
+            desklets_pass_auto_sync "$REPO_ROOT"
         else
             desklets_notify "$TITLE" "Failed to delete: $target_item" "dialog-error"
             exit 1

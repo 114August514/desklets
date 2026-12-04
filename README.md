@@ -11,6 +11,7 @@ Built around a **native-lightweight first** principle: zero background bloat, in
 | :--- | :--- | :--- | :--- |
 | [`pass-menu`](widgets/pass-menu/pass-menu) | `linux` | Instant `pass` password launcher: zero-decryption filename listing, one-hit clipboard copy with auto-clear, inline generation, and confirmed deletion. | `pass`, launcher (`fuzzel`/`rofi`/`wofi`/`dmenu`), clipboard (`wl-copy`/`xclip`), `notify-send` (optional) |
 | [`pass-otp-menu`](widgets/pass-otp-menu/pass-otp-menu) | `linux` | Dedicated 2FA (`TOTP`) launcher backed by `pass-otp`: isolated `2fa/` store, accepts `otpauth://` URIs or Base32 secrets, anti-expiry window protection, and confirmed deletion. | `pass`, `pass-otp`, launcher, clipboard (`wl-copy`/`xclip`/`xsel`), `notify-send` (optional) |
+| [`pass-sync`](widgets/pass-sync/pass-sync) | `linux` | Host-agnostic Git sync for `pass` (GitHub, GitLab, Gitea, multi-mirror) with optional GPG-encrypted `rclone` cloud backup and restore. | `git`, `flock`, `gpg` (for encrypted backup), `rclone` (optional, cloud backup), `notify-send` (optional) |
 <!-- widgets:end -->
 
 ## Quick Start
@@ -47,7 +48,24 @@ All widgets can be customized via environment variables without editing source f
 | `DESKLETS_PASS_EXCLUDE_PREFIX` | `2fa/` | Prefix skipped by `pass-menu` so 2FA entries stay separate (set empty to show all). |
 | `DESKLETS_OTP_SUBDIR` | `2fa` | Subdirectory inside `$PASSWORD_STORE_DIR` used by `pass-otp-menu`. |
 | `DESKLETS_OTP_MIN_TTL` | `5` | Minimum remaining seconds in the 30s TOTP window; if lower, `pass-otp-menu` waits for the next fresh code before copying (`0` disables). |
+| `DESKLETS_PASS_AUTO_SYNC` | `1` | `1` runs `pass-sync --quiet` asynchronously after write actions in `pass-menu` / `pass-otp-menu`. |
+| `DESKLETS_PASS_REMOTE` | `origin` | Primary Git remote used by `pass-sync` (GitHub, GitLab, Gitea, self-hosted SSH, etc.). |
+| `DESKLETS_PASS_MIRRORS` | `""` | Optional comma/space-separated extra Git remotes pushed as mirrors after primary sync. |
+| `DESKLETS_PASS_BACKUP_REMOTE` | `""` | Optional `rclone` remote directory for single-file cloud backup/restore (e.g. `gdrive:backups/pass`, `ustcpan:backups/pass`). |
+| `DESKLETS_PASS_BACKUP_NAME` | `password-store.bundle` | Backup bundle filename on the `rclone` remote (`.gpg` appended when encrypted). |
+| `DESKLETS_PASS_BACKUP_ENCRYPT` | `1` | `1` encrypts the backup Git bundle with GPG recipients from `.gpg-id`; `0` uploads raw bundle. |
 | `PASSWORD_STORE_DIR` | `~/.password-store` | Standard `pass` store location. |
+
+## Multi-Device & Mobile Sync
+
+`pass-sync` keeps your store host-agnostic across desktop and mobile without requiring a custom server:
+
+- **Any Git host + multi-mirror**: Point `origin` to any private Git repo (**GitHub**, **GitLab**, **Gitea**, or self-hosted SSH). Optionally add `DESKLETS_PASS_MIRRORS` (e.g. `gitlab` or `github,gitea`) to mirror every push automatically.
+- **Optional encrypted cloud backup (`rclone`)**: Set `DESKLETS_PASS_BACKUP_REMOTE` (Google Drive, WebDAV, OneDrive, S3, etc.) to upload a single GPG-encrypted `git bundle` (hiding even entry filenames) and restore on a fresh machine with `pass-sync --restore ~/.password-store`.
+- **Mobile clients**:
+  - **Android / HarmonyOS**: [`agrahn/Android-Password-Store`](https://github.com/agrahn/Android-Password-Store) + [`OpenKeychain`](https://www.openkeychain.org/) (clone your private Git repo over SSH; supports fingerprint autofill and 2FA).
+  - **iOS**: `Pass - Password Store` (App Store, Face ID autofill + Git sync).
+- **Periodic background pull**: Install [`examples/pass-sync.service`](examples/pass-sync.service) and [`examples/pass-sync.timer`](examples/pass-sync.timer) under `~/.config/systemd/user/` (`systemctl --user enable --now pass-sync.timer`) for lightweight 15-minute pulls with zero resident daemon.
 
 ## Desktop Integration
 

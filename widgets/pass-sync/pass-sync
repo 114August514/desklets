@@ -1,0 +1,333 @@
+#!/usr/bin/env bash
+# pass-sync: Host-agnostic Git sync + optional GPG-encrypted rclone cloud backup for pass
+
+set -euo pipefail
+
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/../.." && pwd)"
+COMMON_SH="$REPO_ROOT/lib/common.sh"
+
+if [[ ! -r "$COMMON_SH" ]]; then
+    printf 'Pass Sync: Could not locate %s\n' "$COMMON_SH" >&2
+    exit 1
+fi
+
+# shellcheck source=../../lib/common.sh
+source "$COMMON_SH"
+
+TITLE="Pass Sync"
+STORE_DIR="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+REMOTE="${DESKLETS_PASS_REMOTE:-origin}"
+MIRRORS_RAW="${DESKLETS_PASS_MIRRORS:-}"
+BACKUP_REMOTE="${DESKLETS_PASS_BACKUP_REMOTE:-}"
+BACKUP_NAME="${DESKLETS_PASS_BACKUP_NAME:-password-store.bundle}"
+BACKUP_ENCRYPT="${DESKLETS_PASS_BACKUP_ENCRYPT:-1}"
+
+usage() {
+    cat <<'EOF'
+Usage: pass-sync [OPTIONS]
+
+Host-agnostic Git sync for pass (GitHub, GitLab, Gitea, Forgejo, SSH, multi-mirror)
+with optional GPG-encrypted rclone cloud backup and restore.
+
+Options:
+  -q, --quiet            Silent on success and silent no-op if Git is unconfigured
+      --no-backup        Skip rclone backup even when DESKLETS_PASS_BACKUP_REMOTE is set
+      --backup           Run only the rclone cloud backup step
+      --restore <dir>    Restore store from rclone cloud backup into <dir>
+      --status           Print store, Git remotes, tracking status, and backup target
+  -h, --help             Show this help message
+
+Environment:
+  PASSWORD_STORE_DIR           pass directory (default: ~/.password-store)
+  DESKLETS_PASS_REMOTE         Primary Git remote name (default: origin)
+  DESKLETS_PASS_MIRRORS        Extra Git remotes pushed as mirrors (comma/space-separated)
+  DESKLETS_PASS_BACKUP_REMOTE  Optional rclone destination (e.g. gdrive:backups/pass)
+  DESKLETS_PASS_BACKUP_NAME    Bundle filename on remote (default: password-store.bundle)
+  DESKLETS_PASS_BACKUP_ENCRYPT Encrypt bundle using .gpg-id recipients (1=yes, 0=no)
+
+Examples:
+  # Primary on GitHub, mirror to GitLab, encrypted backup to rclone remote
+  DESKLETS_PASS_MIRRORS=gitlab DESKLETS_PASS_BACKUP_REMOTE=gdrive:backups/pass pass-sync
+
+  # Restore on a new machine
+  DESKLETS_PASS_BACKUP_REMOTE=gdrive:backups/pass pass-sync --restore ~/.password-store
+EOF
+}
+
+quiet=0
+no_backup=0
+mode="sync"
+restore_dir=""
+
+while (( $# > 0 )); do
+    case "$1" in
+        -q|--quiet)
+            quiet=1
+            shift
+            ;;
+        --no-backup)
+            no_backup=1
+            shift
+            ;;
+        --backup)
+            mode="backup"
+            shift
+            ;;
+        --restore)
+            [[ $# -ge 2 ]] || { printf '%s: --restore requires a target directory\n' "$TITLE" >&2; exit 2; }
+            mode="restore"
+            restore_dir="$2"
+            shift 2
+            ;;
+        --status)
+            mode="status"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf '%s: unknown option: %s\n' "$TITLE" "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+info() {
+    local msg="$1"
+    if (( quiet == 0 )); then
+        desklets_notify "$TITLE" "$msg" "security-high"
+        printf '%s: %s\n' "$TITLE" "$msg"
+    fi
+}
+
+fail() {
+    local msg="$1"
+    desklets_notify "$TITLE" "$msg" "dialog-error"
+    printf '%s: %s\n' "$TITLE" "$msg" >&2
+    exit 1
+}
+
+parse_mirrors() {
+    local normalized="${MIRRORS_RAW//,/ }"
+    local m
+    for m in $normalized; do
+        [[ -n "$m" && "$m" != "$REMOTE" ]] || continue
+        printf '%s\n' "$m"
+    done
+}
+
+backup_object_path() {
+    local base="${BACKUP_REMOTE%/}/$BACKUP_NAME"
+    if [[ "$BACKUP_ENCRYPT" == "1" ]]; then
+        printf '%s.gpg' "$base"
+    else
+        printf '%s' "$base"
+    fi
+}
+
+run_backup() {
+    [[ -n "$BACKUP_REMOTE" ]] || fail "DESKLETS_PASS_BACKUP_REMOTE is not set"
+    desklets_require "$TITLE" git rclone
+    [[ -d "$STORE_DIR/.git" ]] || fail "Not a Git repository: $STORE_DIR"
+    git -C "$STORE_DIR" rev-parse --verify HEAD >/dev/null 2>&1 || fail "No Git commits to back up in $STORE_DIR"
+
+    local tmp_dir bundle payload dest
+    tmp_dir="$(mktemp -d)"
+    trap 'rm -rf -- "$tmp_dir"' RETURN
+
+    bundle="$tmp_dir/store.bundle"
+    git -C "$STORE_DIR" bundle create "$bundle" --all >/dev/null 2>&1 || fail "Failed to create Git bundle"
+
+    if [[ "$BACKUP_ENCRYPT" == "1" ]]; then
+        desklets_require "$TITLE" gpg
+        local gpg_id_file="$STORE_DIR/.gpg-id"
+        [[ -r "$gpg_id_file" ]] || fail "Missing $gpg_id_file for encrypted backup"
+
+        local recipients=() line
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="${line%%#*}"
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
+            [[ -n "$line" ]] || continue
+            recipients+=(-r "$line")
+        done < "$gpg_id_file"
+
+        (( ${#recipients[@]} > 0 )) || fail "No GPG recipients found in $gpg_id_file"
+
+        payload="$tmp_dir/payload.gpg"
+        gpg --batch --yes --trust-model always --encrypt "${recipients[@]}" -o "$payload" "$bundle" >/dev/null 2>&1 \
+            || fail "GPG encryption of backup bundle failed"
+    else
+        payload="$bundle"
+    fi
+
+    dest="$(backup_object_path)"
+    rclone copyto "$payload" "$dest" >/dev/null 2>&1 || fail "rclone upload failed: $dest"
+}
+
+run_restore() {
+    local dest_dir="$1"
+    [[ -n "$BACKUP_REMOTE" ]] || fail "DESKLETS_PASS_BACKUP_REMOTE is not set"
+    desklets_require "$TITLE" git rclone
+
+    if [[ -e "$dest_dir" ]]; then
+        if [[ ! -d "$dest_dir" ]] || [[ -n "$(ls -A "$dest_dir" 2>/dev/null || true)" ]]; then
+            fail "Destination exists and is not empty: $dest_dir"
+        fi
+    fi
+
+    local tmp_dir src downloaded bundle
+    tmp_dir="$(mktemp -d)"
+    trap 'rm -rf -- "$tmp_dir"' RETURN
+
+    src="$(backup_object_path)"
+    downloaded="$tmp_dir/downloaded"
+    rclone copyto "$src" "$downloaded" >/dev/null 2>&1 || fail "rclone download failed: $src"
+
+    if [[ "$BACKUP_ENCRYPT" == "1" ]]; then
+        desklets_require "$TITLE" gpg
+        bundle="$tmp_dir/store.bundle"
+        gpg --batch --yes -d -o "$bundle" "$downloaded" >/dev/null 2>&1 || fail "GPG decryption failed for $src"
+    else
+        bundle="$downloaded"
+    fi
+
+    mkdir -p "$(dirname -- "$dest_dir")"
+    git clone "$bundle" "$dest_dir" >/dev/null 2>&1 || fail "git clone failed from backup bundle"
+    info "Restored store to $dest_dir"
+}
+
+show_status() {
+    desklets_require "$TITLE" git
+    printf 'Store:   %s\n' "$STORE_DIR"
+
+    if [[ ! -d "$STORE_DIR/.git" ]]; then
+        printf 'Git:     not initialized\n'
+    else
+        local branch
+        branch="$(git -C "$STORE_DIR" symbolic-ref --short HEAD 2>/dev/null || printf 'detached')"
+        printf 'Branch:  %s\n' "$branch"
+        printf 'Primary: %s (%s)\n' "$REMOTE" "$(git -C "$STORE_DIR" remote get-url "$REMOTE" 2>/dev/null || printf 'not configured')"
+
+        local mirrors=() m
+        mapfile -t mirrors < <(parse_mirrors)
+        if (( ${#mirrors[@]} > 0 )); then
+            for m in "${mirrors[@]}"; do
+                printf 'Mirror:  %s (%s)\n' "$m" "$(git -C "$STORE_DIR" remote get-url "$m" 2>/dev/null || printf 'not configured')"
+            done
+        fi
+
+        local upstream counts ahead behind
+        if upstream="$(git -C "$STORE_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)"; then
+            counts="$(git -C "$STORE_DIR" rev-list --left-right --count "${upstream}...HEAD" 2>/dev/null || printf '0\t0')"
+            read -r behind ahead <<< "$counts"
+            printf 'Track:   %s (ahead %s, behind %s)\n' "$upstream" "$ahead" "$behind"
+        else
+            printf 'Track:   none\n'
+        fi
+    fi
+
+    if [[ -n "$BACKUP_REMOTE" ]]; then
+        printf 'Backup:  %s (encrypt=%s)\n' "$(backup_object_path)" "$BACKUP_ENCRYPT"
+    else
+        printf 'Backup:  not configured\n'
+    fi
+}
+
+case "$mode" in
+    status)
+        show_status
+        exit 0
+        ;;
+    restore)
+        run_restore "$restore_dir"
+        exit 0
+        ;;
+esac
+
+desklets_require "$TITLE" git flock
+
+# Acquire non-blocking lock to prevent overlapping syncs
+lock_file="$XDG_RUNTIME_DIR/desklets-pass-sync.lock"
+exec {sync_lock_fd}>"$lock_file"
+if ! flock -n "$sync_lock_fd"; then
+    (( quiet == 1 )) || printf '%s: Sync already in progress\n' "$TITLE"
+    exit 0
+fi
+
+if [[ "$mode" == "backup" ]]; then
+    run_backup
+    if [[ "$BACKUP_ENCRYPT" == "1" ]]; then
+        info "Encrypted backup uploaded to $(backup_object_path)"
+    else
+        info "Backup uploaded to $(backup_object_path)"
+    fi
+    exit 0
+fi
+
+# --- Default: Git sync + optional cloud backup ---
+if [[ ! -d "$STORE_DIR/.git" ]]; then
+    if (( quiet == 1 )); then
+        exit 0
+    fi
+    fail "Not a Git repository: $STORE_DIR"
+fi
+
+if ! git -C "$STORE_DIR" remote get-url "$REMOTE" >/dev/null 2>&1; then
+    if (( quiet == 1 )); then
+        exit 0
+    fi
+    fail "Git remote '$REMOTE' is not configured"
+fi
+
+export GIT_TERMINAL_PROMPT=0
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=10}"
+
+branch="$(git -C "$STORE_DIR" symbolic-ref --short HEAD 2>/dev/null || true)"
+[[ -n "$branch" ]] || fail "Detached HEAD in $STORE_DIR; checkout a branch first"
+
+git -C "$STORE_DIR" fetch --prune "$REMOTE" >/dev/null 2>&1 \
+    || fail "Failed to fetch from '$REMOTE'"
+
+if git -C "$STORE_DIR" show-ref --verify --quiet "refs/remotes/$REMOTE/$branch"; then
+    if ! git -C "$STORE_DIR" pull --rebase --autostash "$REMOTE" "$branch" >/dev/null 2>&1; then
+        git -C "$STORE_DIR" rebase --abort >/dev/null 2>&1 || true
+        fail "Rebase conflict while pulling '$REMOTE/$branch'; resolve manually in $STORE_DIR"
+    fi
+fi
+
+git -C "$STORE_DIR" push -u "$REMOTE" "$branch" >/dev/null 2>&1 \
+    || fail "Failed to push to '$REMOTE'"
+
+mirrors=()
+failed_mirrors=()
+mapfile -t mirrors < <(parse_mirrors)
+for mirror in "${mirrors[@]}"; do
+    if ! git -C "$STORE_DIR" remote get-url "$mirror" >/dev/null 2>&1; then
+        failed_mirrors+=("$mirror(missing)")
+        continue
+    fi
+    if ! git -C "$STORE_DIR" push "$mirror" "$branch" >/dev/null 2>&1; then
+        failed_mirrors+=("$mirror")
+    fi
+done
+
+if (( ${#failed_mirrors[@]} > 0 )); then
+    fail "Synced '$REMOTE', but mirror push failed for: ${failed_mirrors[*]}"
+fi
+
+backup_note=""
+if (( no_backup == 0 )) && [[ -n "$BACKUP_REMOTE" ]]; then
+    run_backup
+    backup_note=" + backup"
+fi
+
+if (( ${#mirrors[@]} > 0 )); then
+    info "Synced ${REMOTE} + ${#mirrors[@]} mirror(s)${backup_note}"
+else
+    info "Synced ${REMOTE}${backup_note}"
+fi

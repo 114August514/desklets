@@ -22,6 +22,7 @@ DESKLETS_NOTIFY="${DESKLETS_NOTIFY:-1}"
 DESKLETS_CLIP_TTL="${DESKLETS_CLIP_TTL:-45}"
 DESKLETS_LAUNCHER="${DESKLETS_LAUNCHER:-}"
 DESKLETS_LAUNCHER_ARGS="${DESKLETS_LAUNCHER_ARGS:-}"
+DESKLETS_PASS_AUTO_SYNC="${DESKLETS_PASS_AUTO_SYNC:-1}"
 
 desklets_notify() {
     local title="$1"
@@ -243,5 +244,14 @@ desklets_strip_item() {
         printf '%s' "${line#"${icon}  "}"
     else
         printf '%s' "$line"
+    fi
+}
+
+desklets_pass_auto_sync() {
+    local repo_root="$1"
+    local sync_bin="$repo_root/widgets/pass-sync/pass-sync"
+
+    if [[ "$DESKLETS_PASS_AUTO_SYNC" == "1" ]] && [[ -x "$sync_bin" ]]; then
+        "$sync_bin" --quiet </dev/null >/dev/null 2>&1 &
     fi
 }

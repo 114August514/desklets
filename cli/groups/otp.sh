@@ -3,18 +3,10 @@
 
 # --- 1. Helpers ---
 
-otp_subdir() {
-  local sub="${DESKLETS_OTP_SUBDIR-2fa}"
-  sub="${sub#/}"
-  sub="${sub%/}"
-  printf '%s' "${sub}"
-}
-
 otp_dir() {
-  local store_dir="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
-  store_dir="${store_dir%/}"
-  local sub
-  sub="$(otp_subdir)"
+  local store_dir sub
+  store_dir="$(desklets_store_dir)"
+  sub="$(desklets_otp_subdir)"
   printf '%s' "${store_dir}${sub:+/${sub}}"
 }
 
@@ -22,7 +14,7 @@ otp_full_path() {
   local name="$1"
   local sub
   name="${name%/}"
-  sub="$(otp_subdir)"
+  sub="$(desklets_otp_subdir)"
   if [[ -n "${sub}" ]]; then
     name="${name#"${sub}/"}"
     printf '%s/%s' "${sub}" "${name}"
@@ -151,7 +143,8 @@ otp_cmd_list() {
 
 otp_cmd_create() {
   local cmd_path="${DESKLET_PROG} create"
-  local store_dir="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  local store_dir
+  store_dir="$(desklets_store_dir)"
   local secret_file="-"
   local overwrite=0
   local auto_sync="${DESKLETS_PASS_AUTO_SYNC:-1}"
@@ -200,8 +193,7 @@ otp_cmd_create() {
   fi
 
   local sub short_name full_target
-  store_dir="${store_dir%/}"
-  sub="$(otp_subdir)"
+  sub="$(desklets_otp_subdir)"
   short_name="${name%/}"
   [[ -n "${sub}" ]] && short_name="${short_name#"${sub}/"}"
   short_name="${short_name%/}"
@@ -396,8 +388,8 @@ otp_cmd_delete() {
     esac
   done
 
-  local store_dir="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
-  store_dir="${store_dir%/}"
+  local store_dir
+  store_dir="$(desklets_store_dir)"
   name="${name%/}"
   if [[ -z "${name}" ]]; then
     desklets_usage_err "${cmd_path}" "NAME is required. Run '${cmd_path} --help' for usage."

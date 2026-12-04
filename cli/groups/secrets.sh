@@ -98,13 +98,11 @@ EOF
 
 secrets_cmd_list() {
   local cmd_path="${DESKLET_PROG} list"
-  local prefix="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
-  prefix="${prefix%/}"
-  local otp_sub="${DESKLETS_OTP_SUBDIR-2fa}"
-  otp_sub="${otp_sub#/}"
-  otp_sub="${otp_sub%/}"
-  local default_exclude="${otp_sub:+${otp_sub}/}"
-  local exclude_prefix="${DESKLETS_PASS_EXCLUDE_PREFIX-${default_exclude}}"
+  local prefix otp_sub default_exclude exclude_prefix
+  prefix="$(desklets_store_dir)"
+  otp_sub="$(desklets_otp_subdir)"
+  default_exclude="${otp_sub:+${otp_sub}/}"
+  exclude_prefix="${DESKLETS_PASS_EXCLUDE_PREFIX-${default_exclude}}"
   local show_all=0
   local rel
 
@@ -134,7 +132,8 @@ secrets_cmd_list() {
 
 secrets_cmd_create() {
   local cmd_path="${DESKLET_PROG} create"
-  local prefix="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  local prefix
+  prefix="$(desklets_store_dir)"
   local length="${DESKLETS_PASS_LENGTH:-20}"
   local overwrite=0
   local copy_clip=1
@@ -180,7 +179,6 @@ secrets_cmd_create() {
     esac
   done
 
-  prefix="${prefix%/}"
   name="${name%/}"
   if [[ -z "${name}" ]]; then
     desklets_usage_err "${cmd_path}" "NAME is required. Run '${cmd_path} --help' for usage."
@@ -262,8 +260,8 @@ secrets_cmd_copy() {
     esac
   done
 
-  local prefix="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
-  prefix="${prefix%/}"
+  local prefix
+  prefix="$(desklets_store_dir)"
   name="${name%/}"
   if [[ -z "${name}" ]]; then
     desklets_usage_err "${cmd_path}" "NAME is required. Run '${cmd_path} --help' for usage."
@@ -334,8 +332,8 @@ secrets_cmd_delete() {
     esac
   done
 
-  local prefix="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
-  prefix="${prefix%/}"
+  local prefix
+  prefix="$(desklets_store_dir)"
   name="${name%/}"
   if [[ -z "${name}" ]]; then
     desklets_usage_err "${cmd_path}" "NAME is required. Run '${cmd_path} --help' for usage."

@@ -19,8 +19,10 @@ fi
 source "${COMMON_SH}"
 
 readonly TITLE="Pass 2FA"
-readonly STORE_DIR="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
-readonly OTP_SUBDIR="${DESKLETS_OTP_SUBDIR:-2fa}"
+STORE_DIR="$(desklets_store_dir)"
+readonly STORE_DIR
+OTP_SUBDIR="$(desklets_otp_subdir)"
+readonly OTP_SUBDIR
 
 ICON_CLOCK="$(desklets_icon "󰥔" "")"
 readonly ICON_CLOCK
@@ -83,14 +85,13 @@ copy_and_notify_otp() {
 #   0 on success or cancellation, 1 on failure.
 #######################################
 handle_create() {
-  local target sub flags existing secret err
+  local target flags existing secret err
 
   target="$(printf '' | desklets_menu "${PROMPT_ADD}" "Account name (e.g. github, google)" "${TITLE}")"
   [[ -z "${target}" ]] && return 0
 
-  sub="${OTP_SUBDIR#/}"
-  sub="${sub%/}"
-  [[ -n "${sub}" ]] && target="${target#"${sub}/"}"
+  [[ -n "${OTP_SUBDIR}" ]] && target="${target#"${OTP_SUBDIR}/"}"
+  target="${target%/}"
   [[ -z "${target}" ]] && return 0
 
   flags=(--secret-file=- --no-auto-sync)

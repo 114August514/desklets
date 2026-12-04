@@ -221,7 +221,8 @@ EOF
 
 store_cmd_describe() {
   local cmd_path="${DESKLET_PROG} describe"
-  local store_dir="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  local store_dir
+  store_dir="$(desklets_store_dir)"
   local remote="${DESKLETS_PASS_REMOTE:-origin}"
   local mirrors_raw="${DESKLETS_PASS_MIRRORS:-}"
   local backup_remote="${DESKLETS_PASS_BACKUP_REMOTE:-}"
@@ -285,7 +286,8 @@ store_cmd_describe() {
 
 store_cmd_sync() {
   local cmd_path="${DESKLET_PROG} sync"
-  local store_dir="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  local store_dir
+  store_dir="$(desklets_store_dir)"
   local remote="${DESKLETS_PASS_REMOTE:-origin}"
   local mirrors_raw="${DESKLETS_PASS_MIRRORS:-}"
   local backup_remote="${DESKLETS_PASS_BACKUP_REMOTE:-}"
@@ -423,7 +425,8 @@ store_cmd_sync() {
 
 store_cmd_backup() {
   local cmd_path="${DESKLET_PROG} backup"
-  local store_dir="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  local store_dir
+  store_dir="$(desklets_store_dir)"
   local backup_remote="${DESKLETS_PASS_BACKUP_REMOTE:-}"
   local backup_name="${DESKLETS_PASS_BACKUP_NAME:-password-store.bundle}"
   local encrypt="${DESKLETS_PASS_BACKUP_ENCRYPT:-1}"

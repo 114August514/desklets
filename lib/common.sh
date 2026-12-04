@@ -71,17 +71,37 @@ desklets_die() {
 }
 
 #######################################
-# Write a plain diagnostic message to stderr.
+# Print the normalized password-store directory path.
 # Globals:
-#   None
+#   PASSWORD_STORE_DIR
+#   HOME
 # Arguments:
-#   $1: Message text.
+#   None
 # Outputs:
-#   Writes message to stderr.
+#   Writes directory path (without trailing slash) to stdout.
 #######################################
-desklets_err() {
-  local message="$1"
-  printf '%s\n' "${message}" >&2
+desklets_store_dir() {
+  local dir
+  dir="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  printf '%s' "${dir%/}"
+}
+
+#######################################
+# Print the normalized 2FA subdirectory name inside PASSWORD_STORE_DIR.
+# Preserves an explicit empty string when DESKLETS_OTP_SUBDIR="".
+# Globals:
+#   DESKLETS_OTP_SUBDIR
+# Arguments:
+#   None
+# Outputs:
+#   Writes normalized subdirectory name (without leading/trailing slash) to stdout.
+#######################################
+desklets_otp_subdir() {
+  local sub
+  sub="${DESKLETS_OTP_SUBDIR-2fa}"
+  sub="${sub#/}"
+  sub="${sub%/}"
+  printf '%s' "${sub}"
 }
 
 #######################################
@@ -176,36 +196,6 @@ desklets_cli_require() {
     desklets_cmd_err "${cmd_path}" \
       "missing required command(s): ${missing[*]}. Install them and retry."
     return 1
-  fi
-}
-
-#######################################
-# Check that required commands exist in PATH for UI widgets.
-# Globals:
-#   PATH
-# Arguments:
-#   $1: Widget title for error notifications.
-#   $@: Required command names.
-# Outputs:
-#   Writes missing command diagnostic to stderr on failure.
-# Returns:
-#   0 if all exist, exits 1 otherwise.
-#######################################
-desklets_require() {
-  local title="$1"
-  shift
-  local missing=()
-  local cmd
-
-  for cmd in "$@"; do
-    if ! command -v "${cmd}" >/dev/null 2>&1; then
-      missing+=("${cmd}")
-    fi
-  done
-
-  if (( ${#missing[@]} > 0 )); then
-    desklets_die "${title}" \
-      "Missing required command(s): ${missing[*]}. Install them and retry."
   fi
 }
 

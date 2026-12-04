@@ -19,7 +19,8 @@ fi
 source "${COMMON_SH}"
 
 readonly TITLE="Pass"
-readonly STORE_DIR="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+STORE_DIR="$(desklets_store_dir)"
+readonly STORE_DIR
 readonly DEFAULT_LEN="${DESKLETS_PASS_LENGTH:-20}"
 
 ICON_KEY="$(desklets_icon "󰌆" "")"

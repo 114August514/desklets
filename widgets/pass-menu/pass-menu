@@ -1,123 +1,166 @@
 #!/usr/bin/env bash
-# pass-menu: Thin launcher UI frontend for `desklet secrets`
+# pass-menu: Thin launcher UI frontend for `desklet secrets`.
 
 set -euo pipefail
 
-readonly SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
-readonly REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/../.." && pwd)"
-readonly COMMON_SH="$REPO_ROOT/lib/common.sh"
-readonly DESKLET_BIN="$REPO_ROOT/cli/desklet"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+readonly SCRIPT_PATH
+REPO_ROOT="$(cd "$(dirname "${SCRIPT_PATH}")/../.." && pwd)"
+readonly REPO_ROOT
+readonly COMMON_SH="${REPO_ROOT}/lib/common.sh"
+readonly DESKLET_BIN="${REPO_ROOT}/cli/desklet"
 
-if [[ ! -r "$COMMON_SH" ]]; then
-    printf 'Pass: Could not locate %s\n' "$COMMON_SH" >&2
-    exit 1
+if [[ ! -r "${COMMON_SH}" ]]; then
+  printf 'Pass: could not locate %s\n' "${COMMON_SH}" >&2
+  exit 1
 fi
 
 # shellcheck source=../../lib/common.sh
-source "$COMMON_SH"
+source "${COMMON_SH}"
 
 readonly TITLE="Pass"
-readonly STORE_DIR="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+readonly STORE_DIR="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
 readonly DEFAULT_LEN="${DESKLETS_PASS_LENGTH:-20}"
 
-readonly ICON_KEY="$(desklets_icon "󰌆" "")"
-readonly ICON_ADD="$(desklets_icon "󱪠" "+")"
-readonly ICON_DEL="$(desklets_icon "" "-")"
-readonly ICON_SYNC="$(desklets_icon "󰑓" "~")"
+ICON_KEY="$(desklets_icon "󰌆" "")"
+readonly ICON_KEY
+ICON_ADD="$(desklets_icon "󱪠" "+")"
+readonly ICON_ADD
+ICON_DEL="$(desklets_icon "" "-")"
+readonly ICON_DEL
+ICON_SYNC="$(desklets_icon "󰑓" "~")"
+readonly ICON_SYNC
 
-readonly PROMPT_KEY="$(desklets_icon "󰌆  " "Pass ❯ ")"
-readonly PROMPT_ADD="$(desklets_icon "󱪠  " "New ❯ ")"
-readonly PROMPT_DEL="$(desklets_icon "  " "Delete ❯ ")"
+PROMPT_KEY="$(desklets_icon "󰌆  " "Pass ❯ ")"
+readonly PROMPT_KEY
+PROMPT_ADD="$(desklets_icon "󱪠  " "New ❯ ")"
+readonly PROMPT_ADD
+PROMPT_DEL="$(desklets_icon "  " "Delete ❯ ")"
+readonly PROMPT_DEL
 
-readonly NEW_ACTION="$(desklets_fmt_item "$ICON_ADD" "New password")"
-readonly DEL_ACTION="$(desklets_fmt_item "$ICON_DEL" "Delete password")"
-readonly SYNC_ACTION="$(desklets_fmt_item "$ICON_SYNC" "Sync store")"
+NEW_ACTION="$(desklets_fmt_item "${ICON_ADD}" "New password")"
+readonly NEW_ACTION
+DEL_ACTION="$(desklets_fmt_item "${ICON_DEL}" "Delete password")"
+readonly DEL_ACTION
+SYNC_ACTION="$(desklets_fmt_item "${ICON_SYNC}" "Sync store")"
+readonly SYNC_ACTION
 
+#######################################
+# Prompt for a new entry name/length, generate it, and trigger auto-sync.
+# Globals:
+#   TITLE, PROMPT_ADD, DEFAULT_LEN, DESKLET_BIN, DESKLETS_CLIP_TTL, REPO_ROOT
+# Returns:
+#   0 on success or cancellation, 1 on creation failure.
+#######################################
 handle_create() {
-    local input target len flags all_entries existing err
+  local input target len flags all_entries existing err
 
-    input="$(printf '' | desklets_menu "$PROMPT_ADD" "Name [length, default: ${DEFAULT_LEN}]" "$TITLE")"
-    [[ -z "$input" ]] && return 0
+  input="$(printf '' | desklets_menu "${PROMPT_ADD}" "Name [length, default: ${DEFAULT_LEN}]" "${TITLE}")"
+  [[ -z "${input}" ]] && return 0
 
-    target="" len=""
-    read -r target len <<< "$input"
-    len="${len:-$DEFAULT_LEN}"
+  target=""
+  len=""
+  read -r target len <<< "${input}"
+  len="${len:-${DEFAULT_LEN}}"
 
-    flags=(--length="$len" --copy --no-auto-sync)
-    mapfile -t all_entries < <("$DESKLET_BIN" secrets list --all)
-    for existing in "${all_entries[@]}"; do
-        if [[ "$existing" == "$target" ]]; then
-            desklets_confirm "$TITLE" "Entry already exists" "Overwrite: $target" || return 0
-            flags+=(--overwrite)
-            break
-        fi
-    done
-
-    if err="$("$DESKLET_BIN" secrets create "$target" "${flags[@]}" 2>&1 >/dev/null)"; then
-        desklets_notify "$TITLE" "Generated & copied: $target (${DESKLETS_CLIP_TTL}s)" "security-high"
-        desklets_trigger_auto_sync "$REPO_ROOT" 1
-    else
-        desklets_notify "$TITLE" "${err:-Failed to generate password}" "dialog-error"
-        return 1
+  flags=(--length="${len}" --copy --no-auto-sync)
+  mapfile -t all_entries < <("${DESKLET_BIN}" secrets list --all)
+  for existing in "${all_entries[@]}"; do
+    if [[ "${existing}" == "${target}" ]]; then
+      desklets_confirm "${TITLE}" "Entry already exists" "Overwrite: ${target}" || return 0
+      flags+=(--overwrite)
+      break
     fi
+  done
+
+  if err="$("${DESKLET_BIN}" secrets create "${target}" "${flags[@]}" 2>&1 >/dev/null)"; then
+    desklets_notify "${TITLE}" \
+      "Generated and copied: ${target} (${DESKLETS_CLIP_TTL}s)" "security-high"
+    desklets_trigger_auto_sync "${REPO_ROOT}" 1
+  else
+    desklets_notify "${TITLE}" \
+      "${err:-Could not generate password for '${target}'.}" "dialog-error"
+    return 1
+  fi
 }
 
+#######################################
+# Prompt for an entry to delete, confirm, and trigger auto-sync.
+# Globals:
+#   TITLE, PROMPT_DEL, ICON_KEY, DESKLET_BIN, REPO_ROOT
+# Arguments:
+#   $@: Formatted password menu items.
+# Returns:
+#   0 on success or cancellation, 1 on deletion failure.
+#######################################
 handle_delete() {
-    local del_target target_item err
-    del_target="$(printf '%s\n' "$@" | desklets_menu "$PROMPT_DEL" "Select password to DELETE..." "$TITLE")"
-    [[ -z "$del_target" ]] && return 0
+  local del_target target_item err
 
-    target_item="$(desklets_strip_item "$ICON_KEY" "$del_target")"
-    desklets_confirm "$TITLE" "Are you sure?" "Delete permanently: $target_item" || return 0
+  del_target="$(printf '%s\n' "$@" | desklets_menu "${PROMPT_DEL}" "Select a password to delete..." "${TITLE}")"
+  [[ -z "${del_target}" ]] && return 0
 
-    if err="$("$DESKLET_BIN" secrets delete "$target_item" --no-auto-sync --quiet 2>&1 >/dev/null)"; then
-        desklets_notify "$TITLE" "Deleted password: $target_item" "security-low"
-        desklets_trigger_auto_sync "$REPO_ROOT" 1
-    else
-        desklets_notify "$TITLE" "${err:-Failed to delete: $target_item}" "dialog-error"
-        return 1
-    fi
+  target_item="$(desklets_strip_item "${ICON_KEY}" "${del_target}")"
+  desklets_confirm "${TITLE}" "This action cannot be undone" "Delete permanently: ${target_item}" || return 0
+
+  if err="$("${DESKLET_BIN}" secrets delete "${target_item}" --no-auto-sync --quiet 2>&1 >/dev/null)"; then
+    desklets_notify "${TITLE}" "Deleted password: ${target_item}" "security-low"
+    desklets_trigger_auto_sync "${REPO_ROOT}" 1
+  else
+    desklets_notify "${TITLE}" \
+      "${err:-Could not delete '${target_item}'.}" "dialog-error"
+    return 1
+  fi
 }
 
+#######################################
+# Display the main password menu and dispatch the chosen action.
+# Globals:
+#   TITLE, STORE_DIR, PROMPT_KEY, ICON_KEY, NEW_ACTION, DEL_ACTION, SYNC_ACTION
+#   DESKLET_BIN, DESKLETS_CLIP_TTL
+# Returns:
+#   0 on success or cancellation, 1 on error.
+#######################################
 main() {
-    desklets_detect_launcher "$TITLE" >/dev/null
+  desklets_detect_launcher "${TITLE}" >/dev/null
 
-    local raw_passwords passwords menu_items chosen item err
-    mapfile -t raw_passwords < <("$DESKLET_BIN" secrets list)
-    passwords=()
-    for item in "${raw_passwords[@]}"; do
-        passwords+=("$(desklets_fmt_item "$ICON_KEY" "$item")")
-    done
+  local raw_passwords passwords menu_items chosen item err
+  mapfile -t raw_passwords < <("${DESKLET_BIN}" secrets list)
+  passwords=()
+  for item in "${raw_passwords[@]}"; do
+    passwords+=("$(desklets_fmt_item "${ICON_KEY}" "${item}")")
+  done
 
-    menu_items=("$NEW_ACTION")
-    [[ -d "$STORE_DIR/.git" ]] && menu_items+=("$SYNC_ACTION")
-    (( ${#passwords[@]} > 0 )) && menu_items+=("$DEL_ACTION" "${passwords[@]}")
+  menu_items=("${NEW_ACTION}")
+  [[ -d "${STORE_DIR}/.git" ]] && menu_items+=("${SYNC_ACTION}")
+  (( ${#passwords[@]} > 0 )) && menu_items+=("${DEL_ACTION}" "${passwords[@]}")
 
-    chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "$PROMPT_KEY" "Search passwords..." "$TITLE")"
-    [[ -z "$chosen" ]] && return 0
+  chosen="$(printf '%s\n' "${menu_items[@]}" | desklets_menu "${PROMPT_KEY}" "Search passwords..." "${TITLE}")"
+  [[ -z "${chosen}" ]] && return 0
 
-    if [[ -d "$STORE_DIR/.git" && "$chosen" == "$SYNC_ACTION" ]]; then
-        desklets_ui_sync "$DESKLET_BIN"
-        return $?
-    fi
+  if [[ -d "${STORE_DIR}/.git" && "${chosen}" == "${SYNC_ACTION}" ]]; then
+    desklets_ui_sync "${DESKLET_BIN}"
+    return $?
+  fi
 
-    if [[ "$chosen" == "$NEW_ACTION" ]]; then
-        handle_create
-        return $?
-    fi
+  if [[ "${chosen}" == "${NEW_ACTION}" ]]; then
+    handle_create
+    return $?
+  fi
 
-    if [[ "$chosen" == "$DEL_ACTION" ]]; then
-        handle_delete "${passwords[@]}"
-        return $?
-    fi
+  if [[ "${chosen}" == "${DEL_ACTION}" ]]; then
+    handle_delete "${passwords[@]}"
+    return $?
+  fi
 
-    item="$(desklets_strip_item "$ICON_KEY" "$chosen")"
-    if err="$("$DESKLET_BIN" secrets copy "$item" 2>&1 >/dev/null)"; then
-        desklets_notify "$TITLE" "Copied: $item (${DESKLETS_CLIP_TTL}s)" "security-high"
-    else
-        desklets_notify "$TITLE" "${err:-Decryption failed}" "dialog-error"
-        return 1
-    fi
+  item="$(desklets_strip_item "${ICON_KEY}" "${chosen}")"
+  if err="$("${DESKLET_BIN}" secrets copy "${item}" 2>&1 >/dev/null)"; then
+    desklets_notify "${TITLE}" \
+      "Copied: ${item} (${DESKLETS_CLIP_TTL}s)" "security-high"
+  else
+    desklets_notify "${TITLE}" \
+      "${err:-Could not decrypt password. Verify your GPG key is unlocked.}" "dialog-error"
+    return 1
+  fi
 }
 
 main "$@"

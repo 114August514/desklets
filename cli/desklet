@@ -1,24 +1,34 @@
 #!/usr/bin/env bash
-# desklet - Unified resource-oriented CLI for desklets
-# Supports standalone BusyBox-style multicall short commands: dpass, dotp, dstore
+# desklet - Unified resource-oriented CLI for desklets.
+# Supports standalone BusyBox-style multicall short commands: dpass, dotp, dstore.
 
 set -euo pipefail
 
-readonly INVOKED_AS="$(basename "$0")"
-readonly SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
-readonly REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
-readonly COMMON_SH="$REPO_ROOT/lib/common.sh"
+INVOKED_AS="$(basename "$0")"
+readonly INVOKED_AS
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+readonly SCRIPT_PATH
+REPO_ROOT="$(cd "$(dirname "${SCRIPT_PATH}")/.." && pwd)"
+readonly REPO_ROOT
+readonly COMMON_SH="${REPO_ROOT}/lib/common.sh"
 
-if [[ ! -r "$COMMON_SH" ]]; then
-    printf 'desklet: could not locate %s\n' "$COMMON_SH" >&2
-    exit 1
+if [[ ! -r "${COMMON_SH}" ]]; then
+  printf 'desklet: could not locate %s\n' "${COMMON_SH}" >&2
+  exit 1
 fi
 
 # shellcheck source=../lib/common.sh
-source "$COMMON_SH"
+source "${COMMON_SH}"
 
+#######################################
+# Print root CLI usage information to stdout.
+# Globals:
+#   None
+# Outputs:
+#   Writes usage text to stdout.
+#######################################
 desklet_usage() {
-    cat <<'EOF'
+  cat <<'EOF'
 Usage: desklet GROUP COMMAND [POSITIONAL ...] [--flag=VALUE ...]
 
 Unified resource-oriented CLI for desklets.
@@ -32,59 +42,81 @@ Run `desklet GROUP --help` (or `dpass --help`, `dotp --help`, `dstore --help`) f
 EOF
 }
 
+#######################################
+# Source a CLI group module and invoke its router.
+# Globals:
+#   REPO_ROOT
+#   DESKLET_PROG
+# Arguments:
+#   $1: Group module name (secrets, otp, store).
+#   $2: Program label shown in usage and diagnostics.
+#   $@: Arguments forwarded to the group command.
+# Returns:
+#   Exit status of the dispatched group command.
+#######################################
 dispatch_group() {
-    local group="$1"
-    local prog_label="$2"
-    shift 2
+  local group="$1"
+  local prog_label="$2"
+  shift 2
 
-    export DESKLET_PROG="$prog_label"
-    # shellcheck disable=SC1090
-    source "$REPO_ROOT/cli/groups/${group}.sh"
-    "group_${group}_main" "$@"
+  export DESKLET_PROG="${prog_label}"
+  # shellcheck disable=SC1090
+  source "${REPO_ROOT}/cli/groups/${group}.sh"
+  "group_${group}_main" "$@"
 }
 
+#######################################
+# Entrypoint routing multicall aliases and canonical subcommands.
+# Globals:
+#   INVOKED_AS
+# Arguments:
+#   $@: Command-line arguments.
+# Returns:
+#   Exit status of the executed command.
+#######################################
 main() {
-    case "$INVOKED_AS" in
-        dpass)
-            dispatch_group "secrets" "dpass" "$@"
-            return $?
-            ;;
-        dotp)
-            dispatch_group "otp" "dotp" "$@"
-            return $?
-            ;;
-        dstore)
-            dispatch_group "store" "dstore" "$@"
-            return $?
-            ;;
-    esac
+  case "${INVOKED_AS}" in
+    dpass)
+      dispatch_group "secrets" "dpass" "$@"
+      return $?
+      ;;
+    dotp)
+      dispatch_group "otp" "dotp" "$@"
+      return $?
+      ;;
+    dstore)
+      dispatch_group "store" "dstore" "$@"
+      return $?
+      ;;
+  esac
 
-    if (( $# == 0 )); then
-        desklet_usage
-        return 0
-    fi
+  if (( $# == 0 )); then
+    desklet_usage
+    return 0
+  fi
 
-    case "$1" in
-        -h|--help)
-            desklet_usage
-            return 0
-            ;;
-        secrets)
-            shift
-            dispatch_group "secrets" "desklet secrets" "$@"
-            ;;
-        otp)
-            shift
-            dispatch_group "otp" "desklet otp" "$@"
-            ;;
-        store)
-            shift
-            dispatch_group "store" "desklet store" "$@"
-            ;;
-        *)
-            desklets_usage_err "desklet" "unknown group '$1'. Run 'desklet --help' for usage."
-            ;;
-    esac
+  case "$1" in
+    -h|--help)
+      desklet_usage
+      return 0
+      ;;
+    secrets)
+      shift
+      dispatch_group "secrets" "desklet secrets" "$@"
+      ;;
+    otp)
+      shift
+      dispatch_group "otp" "desklet otp" "$@"
+      ;;
+    store)
+      shift
+      dispatch_group "store" "desklet store" "$@"
+      ;;
+    *)
+      desklets_usage_err "desklet" \
+        "unknown group '$1'. Run 'desklet --help' for available groups."
+      ;;
+  esac
 }
 
 main "$@"

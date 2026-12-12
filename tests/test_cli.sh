@@ -118,6 +118,9 @@ main() {
   assert_rc 1 "install refuses non-symlink collision" "${REPO_DIR}/install.sh" --dir "${collision_bin}" desklet
   test -f "${collision_bin}/dpass"
   test ! -L "${collision_bin}/dpass"
+  test ! -L "${collision_bin}/desklet"
+  test ! -L "${collision_bin}/dotp"
+  test ! -L "${collision_bin}/dstore"
   "${REPO_DIR}/install.sh" --dir "${collision_bin}" --uninstall >/dev/null 2>&1 || true
   test -f "${collision_bin}/dpass"
 

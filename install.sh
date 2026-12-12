@@ -196,8 +196,8 @@ main() {
     return 0
   fi
 
-  mkdir -p "${bin_dir}"
-
+  local install_sources=() install_destinations=()
+  # Check every selected component and alias before creating any links.
   for conf in "${targets[@]}"; do
     read_conf "${conf}"
     if ! supports_platform "${_platforms}" "linux"; then
@@ -225,9 +225,22 @@ main() {
         printf 'install.sh: refusing to overwrite existing non-symlink path: %s\n' "${dest}" >&2
         return 1
       fi
-      ln -sTf "${src}" "${dest}"
-      printf 'Linked %s -> %s\n' "${dest}" "${src}"
+      install_sources+=("${src}")
+      install_destinations+=("${dest}")
     done < <(printf '%s\n' "${_name}"; split_csv "${_aliases}")
+  done
+
+  mkdir -p "${bin_dir}"
+  local i
+  for i in "${!install_destinations[@]}"; do
+    src="${install_sources[i]}"
+    dest="${install_destinations[i]}"
+    if is_owned_symlink "${dest}"; then
+      ln -sTf "${src}" "${dest}"
+    else
+      ln -sT "${src}" "${dest}"
+    fi
+    printf 'Linked %s -> %s\n' "${dest}" "${src}"
   done
 }
 
